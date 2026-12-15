@@ -11,6 +11,8 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 DATE ?= $(shell date -u +%F)
+# The hermetic fixture run is pinned to the date its golden hashes were recorded for.
+FIXTURE_DATE ?= 2026-10-09
 PROFILE ?= fixture
 OB := PYTHONPATH=python python3 -m ob
 
@@ -25,8 +27,8 @@ bootstrap: ## One-time machine setup (apt, rustup, uv). Idempotent.
 	bash scripts/bootstrap-ubuntu.sh
 
 daily: ## The hermetic daily run: fixture sources, then the determinism gate.
-	$(OB) run --date $(DATE) --profile fixture --offline
-	$(OB) verify --date $(DATE) --profile fixture
+	$(OB) run --date $(FIXTURE_DATE) --profile fixture --offline
+	$(OB) verify --date $(FIXTURE_DATE) --profile fixture
 
 daily-full: ## The real daily run against live public sources (needs network).
 	$(OB) run --date $(DATE) --profile full
