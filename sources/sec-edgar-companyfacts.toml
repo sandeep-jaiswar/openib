@@ -5,6 +5,8 @@ terms_url = "https://www.sec.gov/os/webmaster-faq#developers"
 transport = "https"
 version = "2026-10"
 profiles = ["full"]
+rate_limit_per_sec = 8
+max_retries = 4
 
 # EDGAR requires a descriptive User-Agent and rate-limits to 10 requests per
 # second. The P1 connector adds the per-source rate limit and the bulk

@@ -83,6 +83,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             logical_date=logical_date,
             fetched_at=fetched_at,
             offline=args.offline,
+            refetch=args.refetch,
         )
         manifest_hashes[source.id] = sorted(b.sha256 for b in blobs)
         print(f"fetched {source.id}: {len(blobs)} blob(s)")
@@ -279,6 +280,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-credentialed",
         action="store_true",
         help="include sources that need an entitlement the operator must already hold",
+    )
+    run.add_argument(
+        "--refetch",
+        action="store_true",
+        help="ignore a complete earlier manifest for this date and fetch again",
     )
     run.set_defaults(func=cmd_run)
 
