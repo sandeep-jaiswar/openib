@@ -14,9 +14,11 @@ DATE ?= $(shell date -u +%F)
 # The hermetic fixture run is pinned to the date its golden hashes were recorded for.
 FIXTURE_DATE ?= 2026-10-09
 PROFILE ?= fixture
+# Interpreter for the lakehouse targets; point it at an env with the extra installed.
+PY ?= python3
 OB := PYTHONPATH=python python3 -m ob
 
-.PHONY: help bootstrap daily daily-p1 daily-full run rebuild verify golden query ontology \
+.PHONY: help bootstrap daily daily-p1 daily-parquet daily-full run rebuild verify golden query ontology \
         sources test lint check bench clean reset
 
 help: ## Show this help
@@ -33,6 +35,10 @@ daily: ## The hermetic daily run: fixture sources, then the determinism gate.
 daily-p1: ## Hermetic run over every P1 fixture (GLEIF, Treasury, ECB, FRED, SEC), then the golden gate.
 	$(OB) run --date $(FIXTURE_DATE) --profile fixture-p1 --offline
 	$(OB) verify --date $(FIXTURE_DATE) --profile fixture-p1
+
+daily-parquet: ## Hermetic fixture run written as Parquet. Needs the lakehouse extra: make daily-parquet PY=path/to/python
+	PYTHONPATH=python $(PY) -m ob run --date $(FIXTURE_DATE) --profile fixture --offline --sink parquet
+	PYTHONPATH=python $(PY) -m ob verify --date $(FIXTURE_DATE) --profile fixture --sink parquet
 
 daily-full: ## The real daily run against live public sources (needs network).
 	$(OB) run --date $(DATE) --profile full

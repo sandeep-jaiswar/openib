@@ -34,12 +34,35 @@ def source_consumption(manifests: list[dict]) -> tuple[list[str], list[str]]:
     return consumed, unconsumed
 
 
+def _write(sink: str, stem: Path, rows, sort_keys) -> str:
+    """One writer for every table. The sink picks the container, never the bytes' meaning.
+
+    The other container's file for the same table is removed, so the warehouse
+    always holds exactly one representation: the last run's. Otherwise a reader
+    could pick up a stale table from an earlier sink.
+    """
+    if sink == "parquet":
+        from . import parquet_sink
+
+        target, stale = stem.with_suffix(".parquet"), stem.with_suffix(".jsonl")
+        digest = parquet_sink.write_table(target, rows, sort_keys)
+    elif sink == "jsonl":
+        target, stale = stem.with_suffix(".jsonl"), stem.with_suffix(".parquet")
+        digest = canonical.write_table(target, rows, sort_keys)
+    else:
+        raise TransformError(f"unknown sink {sink!r}")
+    if stale.exists():
+        stale.unlink()
+    return digest
+
+
 def build(
     *,
     data_root: Path,
     logical_date: str,
     ontology: Ontology,
     source_ids: set[str] | None = None,
+    sink: str = "jsonl",
 ) -> dict[str, str]:
     """Run every transform for one logical date. Returns table -> SHA-256.
 
@@ -77,8 +100,7 @@ def build(
     warehouse = data_root / "warehouse"
     hashes: dict[str, str] = {}
 
-    hashes[f"{BRONZE}.companyfacts"] = canonical.write_table(
-        warehouse / BRONZE / "companyfacts.jsonl",
+    hashes[f"{BRONZE}.companyfacts"] = _write(sink, warehouse / BRONZE / "companyfacts",
         bronze_facts,
         ["issuer_key", "taxonomy", "concept", "unit", "valid_from", "valid_to",
          "knowledge_time", "accession_number"],
@@ -94,8 +116,7 @@ def build(
         }
         for row in bronze_facts
     ]
-    hashes[f"{SILVER}.financial_fact"] = canonical.write_table(
-        warehouse / SILVER / "financial_fact.jsonl",
+    hashes[f"{SILVER}.financial_fact"] = _write(sink, warehouse / SILVER / "financial_fact",
         _dedupe(silver_facts, spec.primary_key),
         list(spec.sort_key),
     )
@@ -114,8 +135,8 @@ def build(
         + bronze.get("issuers", []),
         ("issuer_key",),
     )
-    hashes[f"{OBJECTS}.issuer"] = canonical.write_table(
-        warehouse / OBJECTS / "issuer.jsonl", issuers, ["issuer_key"]
+    hashes[f"{OBJECTS}.issuer"] = _write(
+        sink, warehouse / OBJECTS / "issuer", issuers, ["issuer_key"]
     )
 
     filings = _dedupe(
@@ -132,12 +153,11 @@ def build(
         ],
         ("accession_number",),
     )
-    hashes[f"{OBJECTS}.filing"] = canonical.write_table(
-        warehouse / OBJECTS / "filing.jsonl", filings, ["accession_number"]
+    hashes[f"{OBJECTS}.filing"] = _write(
+        sink, warehouse / OBJECTS / "filing", filings, ["accession_number"]
     )
 
-    hashes[f"{LINKS}.filedBy"] = canonical.write_table(
-        warehouse / LINKS / "filed_by.jsonl",
+    hashes[f"{LINKS}.filedBy"] = _write(sink, warehouse / LINKS / "filed_by",
         _dedupe(
             [
                 {"accession_number": f["accession_number"], "issuer_key": f["issuer_key"]}
@@ -148,8 +168,7 @@ def build(
         ["accession_number", "issuer_key"],
     )
 
-    hashes[f"{LINKS}.reportsFact"] = canonical.write_table(
-        warehouse / LINKS / "reports_fact.jsonl",
+    hashes[f"{LINKS}.reportsFact"] = _write(sink, warehouse / LINKS / "reports_fact",
         _dedupe(
             [
                 {
@@ -171,13 +190,13 @@ def build(
     observations = bronze.get("observations", [])
     if observations:
         obs_spec = ontology.objects["SeriesObservation"]
-        hashes[f"{OBJECTS}.series_observation"] = canonical.write_table(
-            warehouse / OBJECTS / "series_observation.jsonl",
+        hashes[f"{OBJECTS}.series_observation"] = _write(
+            sink,
+            warehouse / OBJECTS / "series_observation",
             _dedupe(observations, obs_spec.primary_key),
             list(obs_spec.sort_key),
         )
-        hashes[f"{OBJECTS}.economic_series"] = canonical.write_table(
-            warehouse / OBJECTS / "economic_series.jsonl",
+        hashes[f"{OBJECTS}.economic_series"] = _write(sink, warehouse / OBJECTS / "economic_series",
             _dedupe(bronze.get("series", []), ("series_id",)),
             ["series_id"],
         )

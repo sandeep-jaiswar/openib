@@ -15,8 +15,10 @@ dependencies = []
 [project.optional-dependencies]
 # The P1 lakehouse sink and interactive query layer. Installing these does not
 # change the pipeline's output; it changes where the pipeline writes.
+# pyarrow is pinned exactly: Parquet bytes depend on the writer version, and
+# the run receipt records it (D3, D5). Bump it deliberately, with a golden review.
 lakehouse = [
-  "pyarrow>=18",
+  "pyarrow==26.0.1",
   "pyiceberg[sql-sqlite]>=0.8",
   "duckdb>=1.1",
 ]

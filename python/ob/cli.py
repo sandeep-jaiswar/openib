@@ -16,7 +16,7 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from . import canonical, fetch, sources, warehouse
+from . import canonical, fetch, parquet_sink, sources, warehouse
 from . import ontology as ontology_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -64,6 +64,13 @@ def _profile_source_ids(profile: str) -> set[str]:
     return {s.id for s in sources.for_profile(SOURCES_DIR, profile)}
 
 
+def _receipt_sink(data_root: Path, logical_date: str) -> str:
+    path = _receipt_path(data_root, logical_date)
+    if not path.exists():
+        return "jsonl"
+    return json.loads(path.read_text(encoding="utf-8")).get("sink", "jsonl")
+
+
 def _receipt_profile(data_root: Path, logical_date: str) -> str | None:
     path = _receipt_path(data_root, logical_date)
     if not path.exists():
@@ -101,7 +108,11 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     scope = _profile_source_ids(args.profile)
     table_hashes = warehouse.build(
-        data_root=data_root, logical_date=logical_date, ontology=onto, source_ids=scope
+        data_root=data_root,
+        logical_date=logical_date,
+        ontology=onto,
+        source_ids=scope,
+        sink=args.sink,
     )
     consumed, unconsumed = warehouse.source_consumption(
         [m for m in fetch.read_manifests(data_root, logical_date) if m["source_id"] in scope]
@@ -116,6 +127,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         "source_versions": {s.id: s.source_version for s in selected},
         "manifest_sha256": manifest_hashes,
         "skipped_sources": sorted(skipped),
+        "sink": args.sink,
+        # The Parquet bytes depend on the writer version, so it is pinned here (D3).
+        "pyarrow_version": parquet_sink.pyarrow_version() if args.sink == "parquet" else None,
         "consumed_sources": consumed,
         "unconsumed_sources": unconsumed,
         "table_sha256": table_hashes,
@@ -155,7 +169,11 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
         profile = _receipt_profile(data_root, logical_date)
         scope = _profile_source_ids(profile) if profile else None
         hashes = warehouse.build(
-            data_root=data_root, logical_date=logical_date, ontology=onto, source_ids=scope
+            data_root=data_root,
+            logical_date=logical_date,
+            ontology=onto,
+            source_ids=scope,
+            sink=_receipt_sink(data_root, logical_date),
         )
         run_sha = canonical.sha256_bytes(
             canonical.dumps(dict(sorted(hashes.items()))).encode("utf-8")
@@ -179,9 +197,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
         logical_date=logical_date,
         ontology=onto,
         source_ids=_profile_source_ids(args.profile),
+        sink=args.sink,
     )
 
-    golden_file = GOLDEN_DIR / f"{args.profile}-{logical_date}.json"
+    # Each sink has its own golden file: the same rows in another container
+    # are a different byte stream, and each is pinned on its own.
+    tag = "" if args.sink == "jsonl" else f"{args.sink}-"
+    golden_file = GOLDEN_DIR / f"{args.profile}-{tag}{logical_date}.json"
     if args.update:
         golden_file.parent.mkdir(parents=True, exist_ok=True)
         golden_file.write_text(
@@ -224,9 +246,11 @@ def cmd_query(args: argparse.Namespace) -> int:
     engine and Flight SQL serving layer are P2.
     """
     data_root = Path(args.data_root)
-    facts = canonical.read_table(
-        data_root / "warehouse" / "silver" / "financial_fact.jsonl"
-    )
+    silver = data_root / "warehouse" / "silver" / "financial_fact"
+    if silver.with_suffix(".parquet").exists():
+        facts = parquet_sink.read_table(silver.with_suffix(".parquet"))
+    else:
+        facts = canonical.read_table(silver.with_suffix(".jsonl"))
     if not facts:
         print("warehouse is empty; run `ob run` first", file=sys.stderr)
         return 1
@@ -300,6 +324,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="include sources that need an entitlement the operator must already hold",
     )
     run.add_argument(
+        "--sink",
+        choices=("jsonl", "parquet"),
+        default="jsonl",
+        help="table container; parquet needs the lakehouse extra",
+    )
+    run.add_argument(
         "--refetch",
         action="store_true",
         help="ignore a complete earlier manifest for this date and fetch again",
@@ -314,6 +344,7 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--date")
     verify.add_argument("--profile", default="fixture")
     verify.add_argument("--update", action="store_true", help="rewrite the golden file")
+    verify.add_argument("--sink", choices=("jsonl", "parquet"), default="jsonl")
     verify.set_defaults(func=cmd_verify)
 
     query = sub.add_parser("query", help="point-in-time read of the ontology")
