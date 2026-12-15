@@ -18,7 +18,7 @@ PROFILE ?= fixture
 PY ?= python3
 OB := PYTHONPATH=python $(PY) -m ob
 
-.PHONY: help bootstrap daily daily-p1 daily-parquet daily-iceberg profile serve codegen daily-full run rebuild verify golden query ontology \
+.PHONY: help crates bootstrap daily daily-p1 daily-parquet daily-iceberg profile serve codegen daily-full run rebuild verify golden query ontology \
         sources test lint check bench clean reset
 
 help: ## Show this help
@@ -59,6 +59,9 @@ run: ## Run one logical date: make run DATE=2026-10-09 PROFILE=full
 rebuild: ## Re-run every transform from the landing zone. Never re-fetches.
 	$(OB) rebuild
 
+# verify and golden default to the pinned fixture date, so a bare `make verify` checks
+# the committed golden. A DATE= on the command line still wins.
+verify golden: DATE = $(FIXTURE_DATE)
 verify: ## Golden-hash determinism check for DATE.
 	$(OB) verify --date $(DATE) --profile $(PROFILE)
 
@@ -82,6 +85,11 @@ sources: ## List the source registry.
 
 test: ## Run the test suite (stdlib only, no network).
 	python3 -m unittest discover -s tests -q
+
+crates: ## Rust crates: fmt, clippy -D warnings, tests (toolchain pinned in rust-toolchain.toml).
+	cargo fmt --all --check
+	cargo clippy --locked --all-targets -- -D warnings
+	cargo test --locked
 
 lint: ## Lint, if ruff is available.
 	@if command -v ruff >/dev/null 2>&1; then ruff check python tests; \

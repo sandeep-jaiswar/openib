@@ -1,12 +1,12 @@
 # Rust crates (P1)
 
-Planned, not yet landed. The pinned toolchain is in `rust-toolchain.toml` so
-the first crate to arrive does not also have to teach every machine about
-rustup.
+Status: `ob-manifest` has landed. The others are still to do. The pinned
+toolchain is in `rust-toolchain.toml`, so no machine needs a manual rustup step.
+Run `make crates` for fmt, clippy and tests. CI runs the same target.
 
 | Crate | Responsibility |
 |---|---|
-| `ob-manifest` | content-addressed landing zone and fetch manifests |
+| `ob-manifest` | **landed.** canonical JSON, sha256, landing-zone paths and corruption checks; parity with Python via `testdata/parity.json` |
 | `ob-ingest` | source connectors, rate limiting, resumable backfills |
 | `ob-ontology` | ontology codegen: typed accessors, Iceberg DDL, serving schema |
 | `ob-compute` | DataFusion query plans, point-in-time resolution, screener scans |

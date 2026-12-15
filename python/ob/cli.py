@@ -16,7 +16,7 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from . import canonical, codegen, fetch, lineage, parquet_sink, reader, sources, warehouse
+from . import canonical, codegen, fetch, lineage, marquez, parquet_sink, reader, sources, warehouse
 from . import ontology as ontology_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -253,6 +253,27 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_lineage_push(args: argparse.Namespace) -> int:
+    """Edge command: reads the day's lineage file and POSTs each event."""
+    if not args.url:
+        print("no lineage server: pass --url or set OB_LINEAGE_URL", file=sys.stderr)
+        return 2
+    path = Path(args.data_root) / "lineage" / f"{args.date}.jsonl"
+    if not path.exists():
+        print(
+            f"no lineage file for {args.date}; run `ob run --date {args.date}` first",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        sent = marquez.push_lines(path.read_text(encoding="utf-8").splitlines(), args.url)
+    except (marquez.PushError, ValueError) as exc:
+        print(f"lineage push failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"pushed {sent} event(s) for {args.date} to {args.url}")
+    return 0
+
+
 def cmd_query(args: argparse.Namespace) -> int:
     """Point-in-time read of the ontology.
 
@@ -411,6 +432,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("sources", help="list the source registry").set_defaults(
         func=cmd_sources
     )
+    lineage_push = sub.add_parser(
+        "lineage-push", help="POST a day's OpenLineage events to Marquez or another consumer"
+    )
+    lineage_push.add_argument("--date", required=True, help="logical date, YYYY-MM-DD")
+    lineage_push.add_argument(
+        "--url",
+        default=os.environ.get("OB_LINEAGE_URL"),
+        help="server base URL, e.g. http://localhost:5000 (default: $OB_LINEAGE_URL)",
+    )
+    lineage_push.set_defaults(func=cmd_lineage_push)
     sub.add_parser("reset", help="delete the data root").set_defaults(func=cmd_reset)
     return parser
 
