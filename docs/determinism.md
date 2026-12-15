@@ -109,16 +109,28 @@ the landing zone.
 
 Honesty about the current state, so nobody over-reads the contract:
 
-- **Parquet/Iceberg canonical writer settings.** D5 is currently enforced over
-  canonical JSONL, not Parquet. The byte-level guarantee lives in
-  `canonical.write_table`, so swapping the sink is a sink change — but the
-  fixed row-group size, sorted-by-construction and no-creation-timestamp
-  settings that make *Parquet* byte-reproducible are P1 work. See
-  [ADR 0006](adr/0006-jsonl-sink-before-parquet.md).
-- **Dependency-lock digest in the receipt.** `pyproject.toml` has no runtime
-  dependencies yet, so there is nothing to pin. When the lakehouse extras
-  become required, the lock digest joins the receipt.
-- **Rate-limited, resumable fetching.** The P0 fetcher is a single
-  `urllib.urlopen` per endpoint with no retry, backoff or per-source rate
-  limit. Fine for a smoke test, not fine for the SEC's 10 req/s limit or for
-  the GLEIF golden copy. P1.
+- **Typed lakehouse columns.** The Parquet and Iceberg sinks store every cell
+  as its exact canonical text. Integers such as `fiscal_year` therefore read
+  back as strings. The Iceberg sink proves the round trip against that text
+  form, and refuses to write if a value changes. Typed columns come with the P2
+  ontology codegen.
+- **Iceberg metadata bytes.** Snapshot metadata carries wall-clock timestamps
+  and random file names, so it is not byte-reproducible. D5 is pinned on the
+  table *content*, read back from the table, not on the metadata files.
+- **Writer versions.** Parquet bytes depend on the pyarrow version. It is pinned
+  exactly in the `lakehouse` extra and recorded in every receipt that uses a
+  lakehouse sink. A lock file digest in the receipt is still to come.
+- **Publisher timestamps.** Treasury publishes no per-row publication time, so
+  its `knowledge_time` is the record date. That can claim a value was knowable
+  up to a reporting lag earlier than it really was. ECB uses its document
+  `prepared` stamp, and FRED uses each vintage's `realtime_start`, which is the
+  correct field.
+- **GLEIF issuers are not joined to SEC issuers.** Level-1 LEI records carry no
+  CIK, so they stay separate `lei:` issuers. A rule-based cross-reference is P2.
+- **Fetch is polite, not complete.** Requests are rate-limited and retried on
+  429 and 5xx with `Retry-After`. A complete earlier manifest is reused without
+  network. Bulk archives and the full GLEIF golden copy are not fetched yet.
+- **Last run wins.** The warehouse is keyed by logical date, and each profile is
+  built from only its own sources. A later run under another sink or profile
+  replaces the warehouse's tables for that date. The run receipt records which
+  one that was.
