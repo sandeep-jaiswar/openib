@@ -17,12 +17,19 @@ from pathlib import Path
 from typing import Any
 
 from . import canonical, parquet_sink
+from .parsers import TransformError
 
 NAMESPACE = "openib"
 
 
 def open_catalog(data_root: Path):
-    from pyiceberg.catalog.sql import SqlCatalog
+    try:
+        from pyiceberg.catalog.sql import SqlCatalog
+    except ImportError:
+        raise TransformError(
+            "the Iceberg sink needs the lakehouse extra; run with PY=path/to/an/env "
+            "that has it installed, e.g. make rebuild PY=.venv-lake/bin/python"
+        ) from None
 
     root = (data_root / "lakehouse").resolve()
     root.mkdir(parents=True, exist_ok=True)
