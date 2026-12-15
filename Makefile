@@ -16,7 +16,7 @@ FIXTURE_DATE ?= 2026-10-09
 PROFILE ?= fixture
 # Interpreter for the lakehouse targets; point it at an env with the extra installed.
 PY ?= python3
-OB := PYTHONPATH=python python3 -m ob
+OB := PYTHONPATH=python $(PY) -m ob
 
 .PHONY: help bootstrap daily daily-p1 daily-parquet daily-iceberg profile daily-full run rebuild verify golden query ontology \
         sources test lint check bench clean reset

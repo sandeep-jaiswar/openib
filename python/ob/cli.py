@@ -280,7 +280,13 @@ def _read_silver_facts(data_root: Path) -> list[dict]:
     if sink == "iceberg":
         from . import iceberg_sink
 
-        catalog = iceberg_sink.open_catalog(data_root)
+        try:
+            catalog = iceberg_sink.open_catalog(data_root)
+        except ImportError:
+            raise SystemExit(
+                "the latest run wrote an Iceberg warehouse; query it with an interpreter "
+                "that has the lakehouse extra, e.g. make query PY=path/to/python"
+            ) from None
         table = catalog.load_table(f"{iceberg_sink.NAMESPACE}.silver_financial_fact")
         return table.scan().to_arrow().to_pylist()
     silver = data_root / "warehouse" / "silver" / "financial_fact"
