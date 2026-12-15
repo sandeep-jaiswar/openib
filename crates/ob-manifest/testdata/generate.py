@@ -52,14 +52,16 @@ def build() -> dict:
             }
         )
     files = [
-        {"path": rel, "sha256": canonical.sha256_file(ROOT / rel)} for rel in FIXTURE_FILES
+        {"path": rel, "sha256": canonical.sha256_file(ROOT / rel)}
+        for rel in FIXTURE_FILES
     ]
     return {"vectors": vectors, "files": files}
 
 
 def main() -> None:
     out = ROOT / "crates/ob-manifest/testdata/parity.json"
-    out.write_text(json.dumps(build(), indent=2, sort_keys=True, ensure_ascii=True) + "\n", encoding="utf-8")
+    text = json.dumps(build(), indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+    out.write_text(text, encoding="utf-8")
     print(f"wrote {out.relative_to(ROOT)}")
 
 
