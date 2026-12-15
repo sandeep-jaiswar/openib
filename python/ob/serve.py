@@ -121,18 +121,22 @@ class Api:
         raise ApiError(404, "no such route")
 
     def _profile(self, issuer_key: str, query: dict[str, str]) -> dict:
-        issuers = [r for r in reader.load(self.data_root, "objects", "issuer")
-                   if r["issuer_key"] == issuer_key]
+        issuers = reader.index(self.data_root, "objects", "issuer", "issuer_key").get(
+            issuer_key, []
+        )
         if not issuers:
             raise ApiError(404, f"no issuer {issuer_key}")
         as_of = _as_of(query)
         filings = [
-            f for f in reader.load(self.data_root, "objects", "filing")
-            if f["issuer_key"] == issuer_key and f["filed_date"] <= as_of
+            f for f in reader.index(self.data_root, "objects", "filing", "issuer_key").get(
+                issuer_key, []
+            )
+            if f["filed_date"] <= as_of
         ]
         facts = warehouse.as_of(
-            [f for f in reader.load(self.data_root, "silver", "financial_fact")
-             if f["issuer_key"] == issuer_key],
+            reader.index(self.data_root, "silver", "financial_fact", "issuer_key").get(
+                issuer_key, []
+            ),
             knowledge_date=as_of,
         )
         return {
@@ -144,18 +148,26 @@ class Api:
 
     def _facts(self, query: dict[str, str]) -> dict:
         as_of = _as_of(query)
-        rows = reader.load(self.data_root, "silver", "financial_fact")
         if "issuer" in query:
-            rows = [r for r in rows if r["issuer_key"] == query["issuer"]]
-        if "concept" in query:
-            rows = [r for r in rows if r["concept"] == query["concept"]]
+            rows = reader.index(self.data_root, "silver", "financial_fact", "issuer_key").get(
+                query["issuer"], []
+            )
+            if "concept" in query:
+                rows = [r for r in rows if r["concept"] == query["concept"]]
+        elif "concept" in query:
+            rows = reader.index(self.data_root, "silver", "financial_fact", "concept").get(
+                query["concept"], []
+            )
+        else:
+            rows = reader.load(self.data_root, "silver", "financial_fact")
         facts = warehouse.as_of(rows, knowledge_date=as_of)
         return {"as_of": as_of, **_page(facts, query)}
 
     def _observations(self, series_id: str, query: dict[str, str]) -> dict:
         as_of = _as_of(query)
-        rows = [r for r in reader.load(self.data_root, "objects", "series_observation")
-                if r["series_id"] == series_id]
+        rows = reader.index(
+            self.data_root, "objects", "series_observation", "series_id"
+        ).get(series_id, [])
         if not rows:
             raise ApiError(404, f"no series {series_id}")
         observations = warehouse.as_of_series(rows, knowledge_date=as_of)

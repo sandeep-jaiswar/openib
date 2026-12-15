@@ -83,8 +83,8 @@ lint: ## Lint, if ruff is available.
 
 check: test daily ## What CI runs: tests, then a full hermetic run and verify.
 
-bench: ## Placeholder for the P1 benchmark gates (bench/README.md).
-	@echo "benchmarks land in P1; see bench/README.md for the targets they gate on"
+bench: ## Serving-API latency on a synthetic warehouse (bench/latency.py). Args: BENCH_FACTS=1000000
+	python3 bench/latency.py --facts $(or $(BENCH_FACTS),200000) --issuers $(or $(BENCH_ISSUERS),2000)
 
 reset: ## Delete ./data. A clean slate for `make daily`.
 	$(OB) reset

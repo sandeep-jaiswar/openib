@@ -80,3 +80,20 @@ def clear_cache() -> None:
     with _lock:
         _cache.clear()
         _cache_token = None
+
+
+def index(data_root: Path, layer: str, name: str, field: str) -> dict[str, list[dict]]:
+    """Rows of one table grouped by one field. Built once per warehouse version.
+
+    Without this every request scans the whole table; with it a lookup touches
+    only the rows it returns. Cached with the table, so a new run rebuilds it.
+    """
+    rows = load(data_root, layer, name)
+    key = ("index", layer, name, field)
+    with _lock:
+        if key not in _cache:
+            grouped: dict[str, list[dict]] = {}
+            for row in rows:
+                grouped.setdefault(row[field], []).append(row)
+            _cache[key] = grouped  # type: ignore[assignment]
+        return _cache[key]  # type: ignore[return-value]
