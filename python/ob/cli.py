@@ -60,6 +60,17 @@ def _receipt_path(data_root: Path, logical_date: str) -> Path:
     return data_root / "runs" / f"{logical_date}.json"
 
 
+def _profile_source_ids(profile: str) -> set[str]:
+    return {s.id for s in sources.for_profile(SOURCES_DIR, profile)}
+
+
+def _receipt_profile(data_root: Path, logical_date: str) -> str | None:
+    path = _receipt_path(data_root, logical_date)
+    if not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8")).get("profile")
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     data_root = Path(args.data_root)
     logical_date = _logical_date(args.date)
@@ -88,11 +99,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         manifest_hashes[source.id] = sorted(b.sha256 for b in blobs)
         print(f"fetched {source.id}: {len(blobs)} blob(s)")
 
+    scope = _profile_source_ids(args.profile)
     table_hashes = warehouse.build(
-        data_root=data_root, logical_date=logical_date, ontology=onto
+        data_root=data_root, logical_date=logical_date, ontology=onto, source_ids=scope
     )
     consumed, unconsumed = warehouse.source_consumption(
-        fetch.read_manifests(data_root, logical_date)
+        [m for m in fetch.read_manifests(data_root, logical_date) if m["source_id"] in scope]
     )
 
     receipt = {
@@ -139,8 +151,11 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
         print("nothing to rebuild: no manifests found", file=sys.stderr)
         return 1
     for logical_date in dates:
+        # Rebuild the profile the date was last run under, as its receipt says.
+        profile = _receipt_profile(data_root, logical_date)
+        scope = _profile_source_ids(profile) if profile else None
         hashes = warehouse.build(
-            data_root=data_root, logical_date=logical_date, ontology=onto
+            data_root=data_root, logical_date=logical_date, ontology=onto, source_ids=scope
         )
         run_sha = canonical.sha256_bytes(
             canonical.dumps(dict(sorted(hashes.items()))).encode("utf-8")
@@ -160,7 +175,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
     logical_date = _logical_date(args.date)
     onto = ontology_mod.load(ONTOLOGY_PATH)
     actual = warehouse.build(
-        data_root=data_root, logical_date=logical_date, ontology=onto
+        data_root=data_root,
+        logical_date=logical_date,
+        ontology=onto,
+        source_ids=_profile_source_ids(args.profile),
     )
 
     golden_file = GOLDEN_DIR / f"{args.profile}-{logical_date}.json"

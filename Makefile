@@ -16,7 +16,7 @@ FIXTURE_DATE ?= 2026-10-09
 PROFILE ?= fixture
 OB := PYTHONPATH=python python3 -m ob
 
-.PHONY: help bootstrap daily daily-full run rebuild verify golden query ontology \
+.PHONY: help bootstrap daily daily-p1 daily-full run rebuild verify golden query ontology \
         sources test lint check bench clean reset
 
 help: ## Show this help
@@ -29,6 +29,10 @@ bootstrap: ## One-time machine setup (apt, rustup, uv). Idempotent.
 daily: ## The hermetic daily run: fixture sources, then the determinism gate.
 	$(OB) run --date $(FIXTURE_DATE) --profile fixture --offline
 	$(OB) verify --date $(FIXTURE_DATE) --profile fixture
+
+daily-p1: ## Hermetic run over every P1 fixture (GLEIF, Treasury, ECB, FRED, SEC), then the golden gate.
+	$(OB) run --date $(FIXTURE_DATE) --profile fixture-p1 --offline
+	$(OB) verify --date $(FIXTURE_DATE) --profile fixture-p1
 
 daily-full: ## The real daily run against live public sources (needs network).
 	$(OB) run --date $(DATE) --profile full

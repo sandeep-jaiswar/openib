@@ -1,0 +1,19 @@
+{
+  "realtime_start": "2026-12-15",
+  "realtime_end": "2026-12-15",
+  "observation_start": "1962-01-02",
+  "observation_end": "2026-12-11",
+  "units": "Percent",
+  "output_type": 1,
+  "file_type": "json",
+  "order_by": "observation_date",
+  "sort_order": "asc",
+  "count": 3,
+  "offset": 0,
+  "limit": 100000,
+  "observations": [
+    {"realtime_start": "2026-12-15", "realtime_end": "2026-12-15", "date": "2026-12-09", "value": "4.11"},
+    {"realtime_start": "2026-12-15", "realtime_end": "2026-12-15", "date": "2026-12-10", "value": "."},
+    {"realtime_start": "2026-12-15", "realtime_end": "2026-12-15", "date": "2026-12-11", "value": "4.14"}
+  ]
+}

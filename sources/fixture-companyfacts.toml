@@ -3,7 +3,7 @@ name = "Vendored SEC companyfacts fixture"
 publisher = "openib (synthetic, derived from the SEC companyfacts schema)"
 transport = "file"
 version = "2026-10-09"
-profiles = ["fixture", "ci"]
+profiles = ["fixture", "ci", "fixture-p1"]
 root = "tests/fixtures/sec-companyfacts"
 
 # The fixture exists so `make daily` and the golden-hash gate run with no

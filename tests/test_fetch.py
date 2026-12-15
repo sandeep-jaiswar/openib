@@ -162,6 +162,45 @@ class TestResume(unittest.TestCase):
             self.assertEqual(second.calls, 0)
             self.assertEqual(blobs[0].sha256, canonical.sha256_bytes(b"document"))
 
+    def test_manifest_from_before_a_registry_change_is_refetched(self) -> None:
+        source = Source(
+            id="test-https",
+            name="test",
+            publisher="test",
+            transport="https",
+            version="1",
+            profiles=("full",),
+            endpoints=(Endpoint(key="one", url="https://example.test/one", series_id="DGS10"),),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            data_root = Path(tmp)
+            canonical_blob = canonical.sha256_bytes(b"x")
+            landing = fetch.landing_path(data_root, canonical_blob)
+            landing.parent.mkdir(parents=True)
+            landing.write_bytes(b"x")
+            manifest = fetch.manifest_path(data_root, "2026-10-09", source.id)
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "source_version": source.source_version,
+                        "blobs": [
+                            {
+                                "endpoint_key": "one",
+                                "sha256": canonical_blob,
+                                "url": "https://example.test/one",
+                                "source_id": source.id,
+                                "source_version": source.source_version,
+                                "bytes": 1,
+                                "fetched_at": "x",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertIsNone(fetch.completed_blobs(data_root, "2026-10-09", source))
+
     def test_incomplete_manifest_is_refetched(self) -> None:
         source = https_source()
         with tempfile.TemporaryDirectory() as tmp:

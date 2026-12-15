@@ -32,6 +32,7 @@ class Blob:
     # fetched_at is provenance, never an input to a transform. Nothing
     # downstream may read it, or the output would depend on wall clock (D4).
     fetched_at: str
+    series_id: str | None = None
 
 
 class FetchError(RuntimeError):
@@ -86,6 +87,9 @@ def completed_blobs(data_root: Path, logical_date: str, source: Source) -> list[
         return None
     raw = doc.get("blobs", [])
     if [b["endpoint_key"] for b in raw] != [e.key for e in source.endpoints]:
+        return None
+    # A manifest written before an endpoint gained a declared series_id is stale.
+    if [b.get("series_id") for b in raw] != [e.series_id for e in source.endpoints]:
         return None
     if not all(landing_path(data_root, b["sha256"]).exists() for b in raw):
         return None
@@ -146,6 +150,7 @@ def fetch_source(
                 sha256=sha,
                 bytes=len(payload),
                 fetched_at=fetched_at,
+                series_id=endpoint.series_id,
             )
         )
 

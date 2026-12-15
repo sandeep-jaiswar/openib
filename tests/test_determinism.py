@@ -184,11 +184,11 @@ class TestD3PinnedInputs(RunHarness):
         consumed, unconsumed = warehouse.source_consumption(
             [
                 {"source_id": "fixture-companyfacts", "blobs": []},
-                {"source_id": "treasury-fiscaldata", "blobs": []},
+                {"source_id": "openfigi", "blobs": []},
             ]
         )
         self.assertEqual(consumed, ["fixture-companyfacts"])
-        self.assertEqual(unconsumed, ["treasury-fiscaldata"])
+        self.assertEqual(unconsumed, ["openfigi"])
 
 
 class TestD4NoAmbientNondeterminism(RunHarness):
@@ -295,7 +295,7 @@ class TestSourceRegistry(unittest.TestCase):
 class TestOntology(unittest.TestCase):
     def test_v1_loads_and_validates(self) -> None:
         onto = ontology_mod.load(REPO_ROOT / "ontology" / "v1.toml")
-        self.assertEqual(onto.version, "1.0.0-p0")
+        self.assertEqual(onto.version, "1.1.0-p1")
         self.assertIn("Issuer", onto.objects)
         self.assertTrue(onto.objects["FinancialFact"].bitemporal)
         for link in onto.links.values():

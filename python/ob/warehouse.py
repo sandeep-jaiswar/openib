@@ -1,107 +1,26 @@
 """Transforms: landing zone -> bronze -> silver -> ontology.
 
-Nothing in this module may open a socket, read the clock, or read the
-environment. Everything it needs arrives as an argument (D1, D4). That
-restriction is what makes `ob rebuild` in 2027 reproduce 2024 byte for byte.
+The parsing itself lives in parsers.py, which is pure. This module only
+orchestrates: it reads manifests, asks the registered parser for each blob, and
+writes canonical tables. It may not open a socket, read the clock or read the
+environment (D1, D4). That restriction is what makes `ob rebuild` in 2027
+reproduce 2024 byte for byte.
 """
 
 from __future__ import annotations
 
-import json
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from . import canonical, fetch
 from .ontology import Ontology
+from .parsers import PARSERS, TransformError, issuer_key
+
+__all__ = ["PARSERS", "TransformError", "as_of", "build", "issuer_key", "source_consumption"]
 
 BRONZE = "bronze"
 SILVER = "silver"
 OBJECTS = "objects"
 LINKS = "links"
-
-
-class TransformError(RuntimeError):
-    pass
-
-
-def issuer_key(*, lei: str | None, cik: str | None) -> str:
-    """Rule-based identity resolution.
-
-    Deliberately boring: prefer the LEI, fall back to the CIK, and refuse to
-    guess. A fuzzy name match would resolve more issuers and make the pipeline
-    irreproducible, so ambiguous cases belong in a review queue instead
-    (docs/adr/0004-rule-based-identity-resolution.md).
-    """
-    if lei:
-        return f"lei:{lei.strip().upper()}"
-    if cik:
-        return f"cik:{str(cik).strip().lstrip('0').zfill(10)}"
-    raise TransformError("cannot key an issuer with neither LEI nor CIK")
-
-
-def _decimal(value) -> Decimal:
-    if isinstance(value, bool):
-        raise TransformError(f"boolean is not a measure: {value!r}")
-    try:
-        # str() first: Decimal(float) would bake in binary rounding error.
-        return Decimal(str(value))
-    except (InvalidOperation, ValueError) as exc:
-        raise TransformError(f"not a decimal value: {value!r}") from exc
-
-
-def extract_companyfacts(payload: bytes, *, provenance_sha256: str) -> list[dict]:
-    """Flatten one SEC `companyfacts` document into bronze fact occurrences.
-
-    This is the real SEC shape, so the same code path serves the vendored
-    fixture and the live endpoint.
-    """
-    document = json.loads(payload)
-    cik = document.get("cik")
-    entity_name = document.get("entityName")
-    if cik is None or not entity_name:
-        raise TransformError("companyfacts document has no cik/entityName")
-
-    key = issuer_key(lei=document.get("lei"), cik=cik)
-    rows: list[dict] = []
-    for taxonomy, concepts in sorted(document.get("facts", {}).items()):
-        for concept, spec in sorted(concepts.items()):
-            for unit, observations in sorted(spec.get("units", {}).items()):
-                for obs in observations:
-                    accession = obs.get("accn")
-                    filed = obs.get("filed")
-                    end = obs.get("end")
-                    if not (accession and filed and end):
-                        # Without an accession and a filed date we cannot say
-                        # when this became knowable, so it cannot be loaded
-                        # bitemporally. Dropping it is the honest option.
-                        continue
-                    rows.append(
-                        {
-                            "issuer_key": key,
-                            "entity_name": entity_name,
-                            "cik": str(cik),
-                            "taxonomy": taxonomy,
-                            "concept": concept,
-                            "unit": unit,
-                            "value": _decimal(obs["val"]),
-                            "valid_from": obs.get("start") or end,
-                            "valid_to": end,
-                            "knowledge_time": filed,
-                            "accession_number": accession,
-                            "form": obs.get("form"),
-                            "fiscal_year": obs.get("fy"),
-                            "fiscal_period": obs.get("fp"),
-                            "periodicity": "duration" if obs.get("start") else "instant",
-                            "provenance_sha256": provenance_sha256,
-                        }
-                    )
-    return rows
-
-
-PARSERS = {
-    "sec-edgar-companyfacts": extract_companyfacts,
-    "fixture-companyfacts": extract_companyfacts,
-}
 
 
 def source_consumption(manifests: list[dict]) -> tuple[list[str], list[str]]:
@@ -120,26 +39,41 @@ def build(
     data_root: Path,
     logical_date: str,
     ontology: Ontology,
+    source_ids: set[str] | None = None,
 ) -> dict[str, str]:
-    """Run every transform for one logical date. Returns table -> SHA-256."""
+    """Run every transform for one logical date. Returns table -> SHA-256.
+
+    source_ids limits the build to one profile's sources. The warehouse is keyed
+    by date, so without this a fixture-p1 run would leak into the fixture build
+    of the same date and break its golden hashes.
+    """
     manifests = fetch.read_manifests(data_root, logical_date)
+    if source_ids is not None:
+        manifests = [m for m in manifests if m["source_id"] in source_ids]
     if not manifests:
         raise TransformError(
             f"no manifests for {logical_date}; run the fetch step first"
         )
 
-    bronze_facts: list[dict] = []
+    bronze: dict[str, list[dict]] = {}
     for manifest in manifests:
         parser = PARSERS.get(manifest["source_id"])
         if parser is None:
-            # A manifest with no transform is not an error, but it must not be
-            # silent either: source_consumption() reports it and the run
-            # receipt records it.
+            # Not an error, but not silent either: source_consumption() reports
+            # it and the run receipt records it.
             continue
         for blob in manifest["blobs"]:
             payload = fetch.load_blob(data_root, blob["sha256"])
-            bronze_facts.extend(parser(payload, provenance_sha256=blob["sha256"]))
+            rows_by_table = parser(
+                payload,
+                provenance_sha256=blob["sha256"],
+                endpoint_key=blob["endpoint_key"],
+                series_id=blob.get("series_id"),
+            )
+            for table, rows in rows_by_table.items():
+                bronze.setdefault(table, []).extend(rows)
 
+    bronze_facts = bronze.get("facts", [])
     warehouse = data_root / "warehouse"
     hashes: dict[str, str] = {}
 
@@ -176,7 +110,8 @@ def build(
                 "jurisdiction": None,
             }
             for row in bronze_facts
-        ],
+        ]
+        + bronze.get("issuers", []),
         ("issuer_key",),
     )
     hashes[f"{OBJECTS}.issuer"] = canonical.write_table(
@@ -230,6 +165,22 @@ def build(
         ),
         ["accession_number", "issuer_key", "concept", "unit", "valid_to"],
     )
+
+    # Public series tables exist only when a source produced series, so a run
+    # without them has exactly the same table set as before P1.
+    observations = bronze.get("observations", [])
+    if observations:
+        obs_spec = ontology.objects["SeriesObservation"]
+        hashes[f"{OBJECTS}.series_observation"] = canonical.write_table(
+            warehouse / OBJECTS / "series_observation.jsonl",
+            _dedupe(observations, obs_spec.primary_key),
+            list(obs_spec.sort_key),
+        )
+        hashes[f"{OBJECTS}.economic_series"] = canonical.write_table(
+            warehouse / OBJECTS / "economic_series.jsonl",
+            _dedupe(bronze.get("series", []), ("series_id",)),
+            ["series_id"],
+        )
 
     return hashes
 

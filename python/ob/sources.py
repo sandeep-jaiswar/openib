@@ -17,6 +17,9 @@ from pathlib import Path
 class Endpoint:
     key: str
     url: str
+    # For series APIs (FRED) the response does not name its series, so the
+    # registry declares it and it travels with the blob into the manifest.
+    series_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -62,7 +65,8 @@ def load(registry_dir: Path) -> list[Source]:
                 version=raw["version"],
                 profiles=tuple(raw.get("profiles", ())),
                 endpoints=tuple(
-                    Endpoint(key=e["key"], url=e["url"]) for e in raw.get("endpoints", ())
+                    Endpoint(key=e["key"], url=e["url"], series_id=e.get("series_id"))
+                    for e in raw.get("endpoints", ())
                 ),
                 terms_url=raw.get("terms_url"),
                 root=raw.get("root"),
