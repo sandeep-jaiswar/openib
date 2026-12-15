@@ -29,6 +29,8 @@ jobs:
           make verify DATE=2026-10-09
       - name: Every P1 source, from its vendored capture, reproduces its golden
         run: make daily-p1
+      - name: Generated ontology code is current
+        run: PYTHONPATH=python python3 -m ob codegen --check
 
   clean-vm:
     # The P0 acceptance gate, as a job so it cannot quietly rot: a fresh

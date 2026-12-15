@@ -16,7 +16,7 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from . import canonical, fetch, parquet_sink, sources, warehouse
+from . import canonical, codegen, fetch, parquet_sink, sources, warehouse
 from . import ontology as ontology_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -295,6 +295,22 @@ def cmd_ontology(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_codegen(args: argparse.Namespace) -> int:
+    onto = ontology_mod.load(ONTOLOGY_PATH)
+    if args.check:
+        drifted = codegen.stale(REPO_ROOT, onto)
+        if drifted:
+            for path in drifted:
+                print(f"stale: {path.relative_to(REPO_ROOT)}", file=sys.stderr)
+            print("run `ob codegen` and commit the result", file=sys.stderr)
+            return 1
+        print("generated code is up to date with ontology/v1.toml")
+        return 0
+    for path in codegen.write(REPO_ROOT, onto):
+        print(f"wrote {path.relative_to(REPO_ROOT)}")
+    return 0
+
+
 def cmd_sources(args: argparse.Namespace) -> int:
     for source in sources.load(SOURCES_DIR):
         flags = []
@@ -373,6 +389,11 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--limit", type=int, default=25)
     query.set_defaults(func=cmd_query)
 
+    codegen_cmd = sub.add_parser("codegen", help="generate typed code and DDL from the ontology")
+    codegen_cmd.add_argument(
+        "--check", action="store_true", help="fail if generated files are stale"
+    )
+    codegen_cmd.set_defaults(func=cmd_codegen)
     sub.add_parser("ontology", help="describe the ontology").set_defaults(
         func=cmd_ontology
     )
