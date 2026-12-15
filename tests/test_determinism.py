@@ -19,7 +19,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "python"))
 
-from ob import canonical, fetch, ontology as ontology_mod, sources, warehouse  # noqa: E402
+from ob import canonical, fetch, sources, warehouse  # noqa: E402
+from ob import ontology as ontology_mod
 from ob.cli import main  # noqa: E402
 
 LOGICAL_DATE = "2026-10-09"

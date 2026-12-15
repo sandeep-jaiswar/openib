@@ -13,10 +13,11 @@ import os
 import shutil
 import subprocess
 import sys
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
-from . import canonical, fetch, ontology as ontology_mod, sources, warehouse
+from . import canonical, fetch, sources, warehouse
+from . import ontology as ontology_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_ROOT = REPO_ROOT / "data"
@@ -48,7 +49,7 @@ def _logical_date(raw: str | None) -> str:
         try:
             return date.fromisoformat(raw).isoformat()
         except ValueError:
-            raise SystemExit(f"--date must be YYYY-MM-DD, got {raw!r}")
+            raise SystemExit(f"--date must be YYYY-MM-DD, got {raw!r}") from None
     # The logical date is injected, never read from the clock inside a
     # transform. Defaulting it here, at the edge, is the one place a wall-clock
     # read is allowed (D4).
@@ -65,7 +66,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     onto = ontology_mod.load(ONTOLOGY_PATH)
     selected = sources.for_profile(SOURCES_DIR, args.profile)
 
-    fetched_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    fetched_at = datetime.now(UTC).replace(microsecond=0).isoformat()
     manifest_hashes: dict[str, list[str]] = {}
     skipped: list[str] = []
     for source in selected:
