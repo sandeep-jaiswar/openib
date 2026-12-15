@@ -9,12 +9,13 @@ It is an **information product**. There is no execution, no broker
 connectivity, no portfolio, no P&L and no signals. What you do with the
 information happens elsewhere. See [docs/non-goals.md](docs/non-goals.md).
 
-> **Status: P1 largely landed.** Five sources have transforms (SEC companyfacts,
-> GLEIF, Treasury, ECB, FRED), fetching is rate-limited and retried, and the
-> warehouse writes JSONL (default), Parquet or Iceberg, each verified against
-> its own golden hashes. Still open from P1: the Rust crates and the OpenFIGI
-> transform. P2 (serving API, DataFusion, ontology codegen) and P3 are not
-> started. What is and is not promised yet is stated at the bottom of
+> **Status: P1 largely landed; P2 partly landed.** Five sources have transforms
+> (SEC companyfacts, GLEIF, Treasury, ECB, FRED), fetching is rate-limited and
+> retried, and the warehouse writes JSONL (default), Parquet or Iceberg, each
+> verified against its own golden hashes. P2 adds ontology codegen (typed code
+> and DDL with a drift check), a read-only JSON API with as-of answers and
+> per-key indexes, and OpenLineage run events. Still open: Rust crates, OpenFIGI,
+> Flight SQL and DataFusion, Airflow, the GLEIF-to-SEC join, and P3 dashboards. What is and is not promised yet is stated at the bottom of
 > [docs/determinism.md](docs/determinism.md) — please read that before quoting
 > any performance number.
 
@@ -53,6 +54,9 @@ uv venv .venv-lake && uv pip install --python .venv-lake/bin/python -e '.[lakeho
 make daily-parquet PY=.venv-lake/bin/python
 make daily-iceberg PY=.venv-lake/bin/python
 make profile PY=.venv-lake/bin/python         # memray memory profile of the run
+make codegen                                   # typed code + DDL from ontology/v1.toml
+make serve PORT=8080                           # read-only JSON API over the warehouse
+make bench BENCH_FACTS=1000000                 # serving latency on a synthetic warehouse
 ```
 
 ## Why fixtures in the default run?
@@ -122,11 +126,12 @@ beats a cluster at this data volume and is far easier to make deterministic
 | Canonical sink | sorted canonical JSONL via one writer | **live** (default) |
 | File format | Apache Parquet, fixed row groups, pinned pyarrow | **live** (`--sink parquet`) |
 | Table format | Apache Iceberg, SQLite catalog, round-trip verified | **live** (`--sink iceberg`) |
+| Serving | read-only JSON API, as-of answers, per-key indexes (stdlib) | **live** (`make serve`) |
 | Memory / transport | Apache Arrow, Arrow Flight SQL | P2 |
 | Query engine | Apache DataFusion (embedded) + DuckDB | P2 |
 | Orchestration | Apache Airflow 3.x — optional, shells out to `ob run` | P2 |
 | Dashboards | Apache Superset, Apache ECharts | P3 |
-| Lineage | OpenLineage + Marquez | P2 |
+| Lineage | OpenLineage run events (file); Marquez ingest not wired | **live** (events) |
 | Profiling | Bloomberg memray (criterion, flamegraph: Rust, pending) | **live** (`make profile`) |
 
 The P0 sink is JSONL and not Parquet on purpose: it keeps the core pipeline at

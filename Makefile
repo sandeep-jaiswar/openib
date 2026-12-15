@@ -18,7 +18,7 @@ PROFILE ?= fixture
 PY ?= python3
 OB := PYTHONPATH=python $(PY) -m ob
 
-.PHONY: help bootstrap daily daily-p1 daily-parquet daily-iceberg profile daily-full run rebuild verify golden query ontology \
+.PHONY: help bootstrap daily daily-p1 daily-parquet daily-iceberg profile serve codegen daily-full run rebuild verify golden query ontology \
         sources test lint check bench clean reset
 
 help: ## Show this help
@@ -68,6 +68,12 @@ golden: ## Re-record the golden hashes. Review the diff before committing.
 query: ## Point-in-time read: make query AS_OF=2025-06-30
 	$(OB) query $(if $(AS_OF),--as-of $(AS_OF),)
 
+serve: ## Read-only JSON API over the warehouse on PORT (default 8080).
+	$(OB) serve --port $(or $(PORT),8080)
+
+codegen: ## Regenerate typed code and DDL from ontology/v1.toml.
+	$(OB) codegen
+
 ontology: ## Describe the ontology.
 	$(OB) ontology
 
@@ -83,8 +89,8 @@ lint: ## Lint, if ruff is available.
 
 check: test daily ## What CI runs: tests, then a full hermetic run and verify.
 
-bench: ## Placeholder for the P1 benchmark gates (bench/README.md).
-	@echo "benchmarks land in P1; see bench/README.md for the targets they gate on"
+bench: ## Serving-API latency on a synthetic warehouse (bench/latency.py). Args: BENCH_FACTS=1000000
+	python3 bench/latency.py --facts $(or $(BENCH_FACTS),200000) --issuers $(or $(BENCH_ISSUERS),2000)
 
 reset: ## Delete ./data. A clean slate for `make daily`.
 	$(OB) reset
