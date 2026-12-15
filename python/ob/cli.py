@@ -16,7 +16,7 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from . import canonical, codegen, fetch, parquet_sink, reader, sources, warehouse
+from . import canonical, codegen, fetch, lineage, parquet_sink, reader, sources, warehouse
 from . import ontology as ontology_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -84,7 +84,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     onto = ontology_mod.load(ONTOLOGY_PATH)
     selected = sources.for_profile(SOURCES_DIR, args.profile)
 
-    fetched_at = datetime.now(UTC).replace(microsecond=0).isoformat()
+    started_at = datetime.now(UTC).replace(microsecond=0).isoformat()
+    fetched_at = started_at
     manifest_hashes: dict[str, list[str]] = {}
     skipped: list[str] = []
     for source in selected:
@@ -140,6 +141,19 @@ def cmd_run(args: argparse.Namespace) -> int:
     out = _receipt_path(data_root, logical_date)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    # Lineage is metadata beside the warehouse, never an input to it. The event
+    # times are read here, at the CLI edge, like fetched_at.
+    lineage_dir = data_root / "lineage"
+    lineage_dir.mkdir(parents=True, exist_ok=True)
+    events = lineage.run_events(
+        receipt,
+        start_time=started_at,
+        end_time=datetime.now(UTC).replace(microsecond=0).isoformat(),
+    )
+    (lineage_dir / f"{logical_date}.jsonl").write_text(
+        lineage.dumps_lines(events), encoding="utf-8"
+    )
 
     for table, digest in sorted(table_hashes.items()):
         print(f"  {table:<28} {digest}")
