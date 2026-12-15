@@ -59,6 +59,9 @@ run: ## Run one logical date: make run DATE=2026-10-09 PROFILE=full
 rebuild: ## Re-run every transform from the landing zone. Never re-fetches.
 	$(OB) rebuild
 
+# verify and golden default to the pinned fixture date, so a bare `make verify` checks
+# the committed golden. A DATE= on the command line still wins.
+verify golden: DATE = $(FIXTURE_DATE)
 verify: ## Golden-hash determinism check for DATE.
 	$(OB) verify --date $(DATE) --profile $(PROFILE)
 
