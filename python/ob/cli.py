@@ -90,6 +90,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     table_hashes = warehouse.build(
         data_root=data_root, logical_date=logical_date, ontology=onto
     )
+    consumed, unconsumed = warehouse.source_consumption(
+        fetch.read_manifests(data_root, logical_date)
+    )
 
     receipt = {
         # Pinned inputs, rule D3. Everything needed to explain this output.
@@ -100,6 +103,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         "source_versions": {s.id: s.source_version for s in selected},
         "manifest_sha256": manifest_hashes,
         "skipped_sources": sorted(skipped),
+        "consumed_sources": consumed,
+        "unconsumed_sources": unconsumed,
         "table_sha256": table_hashes,
         "run_sha256": canonical.sha256_bytes(
             canonical.dumps(dict(sorted(table_hashes.items()))).encode("utf-8")

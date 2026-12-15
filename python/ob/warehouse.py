@@ -98,6 +98,23 @@ def extract_companyfacts(payload: bytes, *, provenance_sha256: str) -> list[dict
     return rows
 
 
+PARSERS = {
+    "sec-edgar-companyfacts": extract_companyfacts,
+    "fixture-companyfacts": extract_companyfacts,
+}
+
+
+def source_consumption(manifests: list[dict]) -> tuple[list[str], list[str]]:
+    """Split manifest source ids into (consumed, unconsumed) by the transforms.
+
+    Recorded in the run receipt so a reader can tell which landed sources
+    actually reached the warehouse.
+    """
+    consumed = sorted({m["source_id"] for m in manifests if m["source_id"] in PARSERS})
+    unconsumed = sorted({m["source_id"] for m in manifests if m["source_id"] not in PARSERS})
+    return consumed, unconsumed
+
+
 def build(
     *,
     data_root: Path,
@@ -113,16 +130,15 @@ def build(
 
     bronze_facts: list[dict] = []
     for manifest in manifests:
-        if manifest["source_id"] not in {"sec-edgar-companyfacts", "fixture-companyfacts"}:
-            # P1 adds GLEIF, OpenFIGI, FRED, Treasury and ECB transforms. A
-            # manifest with no transform is skipped loudly rather than
-            # silently: the run receipt records what was and was not consumed.
+        parser = PARSERS.get(manifest["source_id"])
+        if parser is None:
+            # A manifest with no transform is not an error, but it must not be
+            # silent either: source_consumption() reports it and the run
+            # receipt records it.
             continue
         for blob in manifest["blobs"]:
             payload = fetch.load_blob(data_root, blob["sha256"])
-            bronze_facts.extend(
-                extract_companyfacts(payload, provenance_sha256=blob["sha256"])
-            )
+            bronze_facts.extend(parser(payload, provenance_sha256=blob["sha256"]))
 
     warehouse = data_root / "warehouse"
     hashes: dict[str, str] = {}

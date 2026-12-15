@@ -170,11 +170,25 @@ class TestD3PinnedInputs(RunHarness):
             "ontology_version",
             "source_versions",
             "manifest_sha256",
+            "consumed_sources",
+            "unconsumed_sources",
             "table_sha256",
             "run_sha256",
         ):
             self.assertIn(field, receipt)
         self.assertEqual(receipt["logical_date"], LOGICAL_DATE)
+        self.assertEqual(receipt["unconsumed_sources"], [])
+        self.assertEqual(receipt["consumed_sources"], ["fixture-companyfacts"])
+
+    def test_sources_without_a_transform_are_reported_not_dropped(self) -> None:
+        consumed, unconsumed = warehouse.source_consumption(
+            [
+                {"source_id": "fixture-companyfacts", "blobs": []},
+                {"source_id": "treasury-fiscaldata", "blobs": []},
+            ]
+        )
+        self.assertEqual(consumed, ["fixture-companyfacts"])
+        self.assertEqual(unconsumed, ["treasury-fiscaldata"])
 
 
 class TestD4NoAmbientNondeterminism(RunHarness):
