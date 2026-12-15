@@ -19,7 +19,7 @@ dependencies = []
 # the run receipt records it (D3, D5). Bump it deliberately, with a golden review.
 lakehouse = [
   "pyarrow==26.0.1",
-  "pyiceberg[sql-sqlite]>=0.8",
+  "pyiceberg[sql-sqlite]==0.12.0",
   "duckdb>=1.1",
 ]
 # Bloomberg's memray drives the optimisation work (plan section 3).

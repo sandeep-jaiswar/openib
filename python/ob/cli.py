@@ -128,8 +128,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         "manifest_sha256": manifest_hashes,
         "skipped_sources": sorted(skipped),
         "sink": args.sink,
-        # The Parquet bytes depend on the writer version, so it is pinned here (D3).
-        "pyarrow_version": parquet_sink.pyarrow_version() if args.sink == "parquet" else None,
+        # Container writer versions are pinned in the receipt (D3).
+        "pyarrow_version": parquet_sink.pyarrow_version() if args.sink != "jsonl" else None,
         "consumed_sources": consumed,
         "unconsumed_sources": unconsumed,
         "table_sha256": table_hashes,
@@ -246,11 +246,7 @@ def cmd_query(args: argparse.Namespace) -> int:
     engine and Flight SQL serving layer are P2.
     """
     data_root = Path(args.data_root)
-    silver = data_root / "warehouse" / "silver" / "financial_fact"
-    if silver.with_suffix(".parquet").exists():
-        facts = parquet_sink.read_table(silver.with_suffix(".parquet"))
-    else:
-        facts = canonical.read_table(silver.with_suffix(".jsonl"))
+    facts = _read_silver_facts(data_root)
     if not facts:
         print("warehouse is empty; run `ob run` first", file=sys.stderr)
         return 1
@@ -268,6 +264,29 @@ def cmd_query(args: argparse.Namespace) -> int:
         )
     print(f"\n{len(rows)} fact(s) as of {args.as_of or 'today'}")
     return 0
+
+
+def _latest_sink(data_root: Path) -> str:
+    """The container the most recent run wrote; the warehouse is that run's output."""
+    runs = list((data_root / "runs").glob("*.json"))
+    if not runs:
+        return "jsonl"
+    latest = max(runs, key=lambda p: p.stat().st_mtime)
+    return json.loads(latest.read_text(encoding="utf-8")).get("sink", "jsonl")
+
+
+def _read_silver_facts(data_root: Path) -> list[dict]:
+    sink = _latest_sink(data_root)
+    if sink == "iceberg":
+        from . import iceberg_sink
+
+        catalog = iceberg_sink.open_catalog(data_root)
+        table = catalog.load_table(f"{iceberg_sink.NAMESPACE}.silver_financial_fact")
+        return table.scan().to_arrow().to_pylist()
+    silver = data_root / "warehouse" / "silver" / "financial_fact"
+    if sink == "parquet":
+        return parquet_sink.read_table(silver.with_suffix(".parquet"))
+    return canonical.read_table(silver.with_suffix(".jsonl"))
 
 
 def cmd_ontology(args: argparse.Namespace) -> int:
@@ -325,9 +344,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument(
         "--sink",
-        choices=("jsonl", "parquet"),
+        choices=("jsonl", "parquet", "iceberg"),
         default="jsonl",
-        help="table container; parquet needs the lakehouse extra",
+        help="table container; parquet and iceberg need the lakehouse extra",
     )
     run.add_argument(
         "--refetch",
@@ -344,7 +363,7 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--date")
     verify.add_argument("--profile", default="fixture")
     verify.add_argument("--update", action="store_true", help="rewrite the golden file")
-    verify.add_argument("--sink", choices=("jsonl", "parquet"), default="jsonl")
+    verify.add_argument("--sink", choices=("jsonl", "parquet", "iceberg"), default="jsonl")
     verify.set_defaults(func=cmd_verify)
 
     query = sub.add_parser("query", help="point-in-time read of the ontology")

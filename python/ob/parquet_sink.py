@@ -24,7 +24,7 @@ from . import canonical
 ROW_GROUP_ROWS = 65_536
 
 
-def _cell(value: Any) -> str | None:
+def cell_text(value: Any) -> str | None:
     if value is None:
         return None
     if isinstance(value, bool):
@@ -40,19 +40,25 @@ def pyarrow_version() -> str:
     return pyarrow.__version__
 
 
-def write_table(path: Path, records: Iterable[Mapping[str, Any]], sort_keys: list[str]) -> str:
-    """Write a sorted, deterministic Parquet table. Returns its SHA-256."""
+def to_arrow(records: Iterable[Mapping[str, Any]], sort_keys: list[str]):
+    """Rows as a sorted Arrow table of string columns. Shared by every lakehouse sink."""
     import pyarrow as pa
-    import pyarrow.parquet as pq
 
     rows = sorted(records, key=lambda r: canonical.sort_key(r, sort_keys))
     columns = sorted({key for row in rows for key in row})
-    table = pa.table(
+    return pa.table(
         {
-            column: pa.array([_cell(row.get(column)) for row in rows], type=pa.string())
+            column: pa.array([cell_text(row.get(column)) for row in rows], type=pa.string())
             for column in columns
         }
     )
+
+
+def write_table(path: Path, records: Iterable[Mapping[str, Any]], sort_keys: list[str]) -> str:
+    """Write a sorted, deterministic Parquet table. Returns its SHA-256."""
+    import pyarrow.parquet as pq
+
+    table = to_arrow(records, sort_keys)
     path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(
         table,

@@ -34,13 +34,23 @@ def source_consumption(manifests: list[dict]) -> tuple[list[str], list[str]]:
     return consumed, unconsumed
 
 
-def _write(sink: str, stem: Path, rows, sort_keys) -> str:
+def _table_name(stem: Path) -> str:
+    return f"{stem.parent.name}_{stem.name}"
+
+
+def _write(sink: str, stem: Path, rows, sort_keys, *, catalog=None) -> str:
     """One writer for every table. The sink picks the container, never the bytes' meaning.
 
     The other container's file for the same table is removed, so the warehouse
     always holds exactly one representation: the last run's. Otherwise a reader
     could pick up a stale table from an earlier sink.
     """
+    if sink == "iceberg":
+        from . import iceberg_sink
+
+        if catalog is None:
+            raise TransformError("iceberg sink needs an open catalog")
+        return iceberg_sink.write_table(catalog, _table_name(stem), rows, sort_keys)
     if sink == "parquet":
         from . import parquet_sink
 
@@ -99,8 +109,17 @@ def build(
     bronze_facts = bronze.get("facts", [])
     warehouse = data_root / "warehouse"
     hashes: dict[str, str] = {}
+    catalog = None
+    if sink == "iceberg":
+        from . import iceberg_sink
 
-    hashes[f"{BRONZE}.companyfacts"] = _write(sink, warehouse / BRONZE / "companyfacts",
+        catalog = iceberg_sink.open_catalog(data_root)
+
+    def write(stem: Path, rows, sort_keys) -> str:
+        return _write(sink, stem, rows, sort_keys, catalog=catalog)
+
+    hashes[f"{BRONZE}.companyfacts"] = write(
+        warehouse / BRONZE / "companyfacts",
         bronze_facts,
         ["issuer_key", "taxonomy", "concept", "unit", "valid_from", "valid_to",
          "knowledge_time", "accession_number"],
@@ -116,7 +135,8 @@ def build(
         }
         for row in bronze_facts
     ]
-    hashes[f"{SILVER}.financial_fact"] = _write(sink, warehouse / SILVER / "financial_fact",
+    hashes[f"{SILVER}.financial_fact"] = write(
+        warehouse / SILVER / "financial_fact",
         _dedupe(silver_facts, spec.primary_key),
         list(spec.sort_key),
     )
@@ -135,8 +155,8 @@ def build(
         + bronze.get("issuers", []),
         ("issuer_key",),
     )
-    hashes[f"{OBJECTS}.issuer"] = _write(
-        sink, warehouse / OBJECTS / "issuer", issuers, ["issuer_key"]
+    hashes[f"{OBJECTS}.issuer"] = write(
+        warehouse / OBJECTS / "issuer", issuers, ["issuer_key"]
     )
 
     filings = _dedupe(
@@ -153,11 +173,12 @@ def build(
         ],
         ("accession_number",),
     )
-    hashes[f"{OBJECTS}.filing"] = _write(
-        sink, warehouse / OBJECTS / "filing", filings, ["accession_number"]
+    hashes[f"{OBJECTS}.filing"] = write(
+        warehouse / OBJECTS / "filing", filings, ["accession_number"]
     )
 
-    hashes[f"{LINKS}.filedBy"] = _write(sink, warehouse / LINKS / "filed_by",
+    hashes[f"{LINKS}.filedBy"] = write(
+        warehouse / LINKS / "filed_by",
         _dedupe(
             [
                 {"accession_number": f["accession_number"], "issuer_key": f["issuer_key"]}
@@ -168,7 +189,8 @@ def build(
         ["accession_number", "issuer_key"],
     )
 
-    hashes[f"{LINKS}.reportsFact"] = _write(sink, warehouse / LINKS / "reports_fact",
+    hashes[f"{LINKS}.reportsFact"] = write(
+        warehouse / LINKS / "reports_fact",
         _dedupe(
             [
                 {
@@ -190,17 +212,23 @@ def build(
     observations = bronze.get("observations", [])
     if observations:
         obs_spec = ontology.objects["SeriesObservation"]
-        hashes[f"{OBJECTS}.series_observation"] = _write(
-            sink,
-            warehouse / OBJECTS / "series_observation",
+        hashes[f"{OBJECTS}.series_observation"] = write(
+        warehouse / OBJECTS / "series_observation",
             _dedupe(observations, obs_spec.primary_key),
             list(obs_spec.sort_key),
         )
-        hashes[f"{OBJECTS}.economic_series"] = _write(sink, warehouse / OBJECTS / "economic_series",
+        hashes[f"{OBJECTS}.economic_series"] = write(
+        warehouse / OBJECTS / "economic_series",
             _dedupe(bronze.get("series", []), ("series_id",)),
             ["series_id"],
         )
 
+    if catalog is not None:
+        from . import iceberg_sink
+
+        # Tables from an earlier run that this run did not write are removed, so
+        # the lakehouse holds exactly this warehouse's tables.
+        iceberg_sink.prune(catalog, {key.replace(".", "_") for key in hashes})
     return hashes
 
 
