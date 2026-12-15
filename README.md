@@ -131,7 +131,7 @@ beats a cluster at this data volume and is far easier to make deterministic
 | Query engine | Apache DataFusion (embedded) + DuckDB | P2 |
 | Orchestration | Apache Airflow 3.x — optional, shells out to `ob run` | P2 |
 | Dashboards | Apache Superset, Apache ECharts | P3 |
-| Lineage | OpenLineage run events (file); Marquez ingest not wired | **live** (events) |
+| Lineage | OpenLineage run events (file); push to Marquez with `ob lineage-push --date D --url URL` | **live** (events, push) |
 | Profiling | Bloomberg memray (criterion, flamegraph: Rust, pending) | **live** (`make profile`) |
 
 The P0 sink is JSONL and not Parquet on purpose: it keeps the core pipeline at
