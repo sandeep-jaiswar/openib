@@ -5,9 +5,9 @@ name: daily
 # Manual-dispatch only for now, deliberately. The plan's default is 06:15 UTC,
 # but turning on a cron here means this repo starts making unattended requests
 # to the SEC, GLEIF, the ECB and the Treasury from GitHub's IP ranges — a
-# visible, outward-facing commitment. Enabling it is one uncommented line and
-# belongs to the SRE hire, together with per-source rate limiting and a
-# failure-notification path.
+# visible, outward-facing commitment. Per-source rate limiting and retries are
+# in place (P1). Enabling the schedule is one uncommented line and still needs a
+# failure-notification path first.
 #
 #  schedule:
 #    - cron: "15 6 * * *"

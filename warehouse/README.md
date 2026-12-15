@@ -1,17 +1,23 @@
-# Warehouse DDL (P1)
+# Warehouse
 
-Iceberg table definitions, partition specs and clustering, emitted from
-`ontology/v1.toml` by the codegen in P2 rather than hand-written here.
+The warehouse is built by `ob run` in one of three containers, chosen with
+`--sink`:
 
-Planned shape:
+| Sink | Container | Status |
+|---|---|---|
+| `jsonl` (default) | canonical JSONL, zero dependencies | live |
+| `parquet` | Parquet, fixed row groups, pinned pyarrow | live (`lakehouse` extra) |
+| `iceberg` | Iceberg tables in a SQLite catalog under `data/lakehouse/` | live (`lakehouse` extra) |
 
-- **bronze** — one table per source, raw-shaped, partitioned by `logical_date`
-- **silver** — conformed and bitemporal, partitioned by `valid_to` year,
-  clustered on `issuer_key`
-- **objects / links** — the ontology's serving tables
+Table names are `<layer>.<table>`, for example `objects.issuer` or
+`silver.financial_fact`. Iceberg tables are named `<layer>_<table>` in the
+`openib` namespace. The layers are bronze, silver, objects and links, as laid
+out in `ob/warehouse.py`.
 
-Canonical Parquet writer settings (fixed row-group size, sorted by the declared
-sort key, no creation timestamps) are what make D5 hold for Parquet; getting
-them right is the acceptance test for the sink swap.
+Still planned, not written:
+
+- **Ontology-generated DDL.** Iceberg tables are created from the Arrow schema
+  of each run today. Typed DDL emitted from `ontology/v1.toml` is P2 codegen.
+- **Partitioning and clustering.** Not yet applied; tables are single-partition.
 
 Owner: Data Platform Engineer.

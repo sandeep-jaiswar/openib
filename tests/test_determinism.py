@@ -19,7 +19,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "python"))
 
-from ob import canonical, fetch, ontology as ontology_mod, sources, warehouse  # noqa: E402
+from ob import canonical, fetch, sources, warehouse  # noqa: E402
+from ob import ontology as ontology_mod
 from ob.cli import main  # noqa: E402
 
 LOGICAL_DATE = "2026-10-09"
@@ -169,11 +170,25 @@ class TestD3PinnedInputs(RunHarness):
             "ontology_version",
             "source_versions",
             "manifest_sha256",
+            "consumed_sources",
+            "unconsumed_sources",
             "table_sha256",
             "run_sha256",
         ):
             self.assertIn(field, receipt)
         self.assertEqual(receipt["logical_date"], LOGICAL_DATE)
+        self.assertEqual(receipt["unconsumed_sources"], [])
+        self.assertEqual(receipt["consumed_sources"], ["fixture-companyfacts"])
+
+    def test_sources_without_a_transform_are_reported_not_dropped(self) -> None:
+        consumed, unconsumed = warehouse.source_consumption(
+            [
+                {"source_id": "fixture-companyfacts", "blobs": []},
+                {"source_id": "openfigi", "blobs": []},
+            ]
+        )
+        self.assertEqual(consumed, ["fixture-companyfacts"])
+        self.assertEqual(unconsumed, ["openfigi"])
 
 
 class TestD4NoAmbientNondeterminism(RunHarness):
@@ -280,7 +295,7 @@ class TestSourceRegistry(unittest.TestCase):
 class TestOntology(unittest.TestCase):
     def test_v1_loads_and_validates(self) -> None:
         onto = ontology_mod.load(REPO_ROOT / "ontology" / "v1.toml")
-        self.assertEqual(onto.version, "1.0.0-p0")
+        self.assertEqual(onto.version, "1.1.0-p1")
         self.assertIn("Issuer", onto.objects)
         self.assertTrue(onto.objects["FinancialFact"].bitemporal)
         for link in onto.links.values():

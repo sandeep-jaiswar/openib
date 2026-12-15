@@ -1,0 +1,11 @@
+id = "fixture-ecb-data-portal"
+name = "Vendored ECB EXR capture"
+publisher = "openib (captured live ECB SDMX response, frozen)"
+transport = "file"
+version = "2026-12-16"
+profiles = ["fixture-p1"]
+root = "tests/fixtures/ecb"
+
+[[endpoints]]
+key = "eur-usd-daily"
+url = "eur-usd-daily.json"

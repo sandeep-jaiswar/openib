@@ -11,10 +11,14 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 DATE ?= $(shell date -u +%F)
+# The hermetic fixture run is pinned to the date its golden hashes were recorded for.
+FIXTURE_DATE ?= 2026-10-09
 PROFILE ?= fixture
-OB := PYTHONPATH=python python3 -m ob
+# Interpreter for the lakehouse targets; point it at an env with the extra installed.
+PY ?= python3
+OB := PYTHONPATH=python $(PY) -m ob
 
-.PHONY: help bootstrap daily daily-full run rebuild verify golden query ontology \
+.PHONY: help bootstrap daily daily-p1 daily-parquet daily-iceberg profile daily-full run rebuild verify golden query ontology \
         sources test lint check bench clean reset
 
 help: ## Show this help
@@ -25,8 +29,26 @@ bootstrap: ## One-time machine setup (apt, rustup, uv). Idempotent.
 	bash scripts/bootstrap-ubuntu.sh
 
 daily: ## The hermetic daily run: fixture sources, then the determinism gate.
-	$(OB) run --date $(DATE) --profile fixture --offline
-	$(OB) verify --date $(DATE) --profile fixture
+	$(OB) run --date $(FIXTURE_DATE) --profile fixture --offline
+	$(OB) verify --date $(FIXTURE_DATE) --profile fixture
+
+daily-p1: ## Hermetic run over every P1 fixture (GLEIF, Treasury, ECB, FRED, SEC), then the golden gate.
+	$(OB) run --date $(FIXTURE_DATE) --profile fixture-p1 --offline
+	$(OB) verify --date $(FIXTURE_DATE) --profile fixture-p1
+
+daily-parquet: ## Hermetic fixture run written as Parquet. Needs the lakehouse extra: make daily-parquet PY=path/to/python
+	PYTHONPATH=python $(PY) -m ob run --date $(FIXTURE_DATE) --profile fixture --offline --sink parquet
+	PYTHONPATH=python $(PY) -m ob verify --date $(FIXTURE_DATE) --profile fixture --sink parquet
+
+daily-iceberg: ## Hermetic fixture run into an Iceberg lakehouse (SQLite catalog). Needs the lakehouse extra.
+	PYTHONPATH=python $(PY) -m ob run --date $(FIXTURE_DATE) --profile fixture --offline --sink iceberg
+	PYTHONPATH=python $(PY) -m ob verify --date $(FIXTURE_DATE) --profile fixture --sink iceberg
+
+profile: ## Memory profile of the hermetic run with memray. Needs the profiling extra: make profile PY=...
+	@mkdir -p data/profiling
+	PYTHONPATH=python $(PY) -m memray run --force -o data/profiling/run.bin -m ob run --date $(FIXTURE_DATE) --profile fixture --offline
+	$(PY) -m memray stats data/profiling/run.bin > data/profiling/stats.txt
+	@echo "memray stats written to data/profiling/stats.txt"
 
 daily-full: ## The real daily run against live public sources (needs network).
 	$(OB) run --date $(DATE) --profile full

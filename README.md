@@ -9,11 +9,12 @@ It is an **information product**. There is no execution, no broker
 connectivity, no portfolio, no P&L and no signals. What you do with the
 information happens elsewhere. See [docs/non-goals.md](docs/non-goals.md).
 
-> **Status: P0 scaffold.** The determinism contract, the ontology declaration,
-> the source registry, the CLI and the golden-hash gate are real and tested
-> end to end. The Iceberg/Parquet sink, the live source connectors beyond a
-> smoke test, and the serving API are P1–P2. What is and is not promised yet is
-> stated explicitly at the bottom of
+> **Status: P1 largely landed.** Five sources have transforms (SEC companyfacts,
+> GLEIF, Treasury, ECB, FRED), fetching is rate-limited and retried, and the
+> warehouse writes JSONL (default), Parquet or Iceberg, each verified against
+> its own golden hashes. Still open from P1: the Rust crates and the OpenFIGI
+> transform. P2 (serving API, DataFusion, ontology codegen) and P3 are not
+> started. What is and is not promised yet is stated at the bottom of
 > [docs/determinism.md](docs/determinism.md) — please read that before quoting
 > any performance number.
 
@@ -38,13 +39,20 @@ make query AS_OF=2025-06-30     # the warehouse as it was knowable in June 2025
 make query AS_OF=2026-10-09     # the warehouse as it is knowable today
 make ontology                   # object types, link types, identity anchors
 make sources                    # the source registry
-make test                       # the determinism contract, as 22 tests
+make test                       # the determinism contract and the rest of the suite
 ```
 
 To fetch from the live public sources instead of the fixtures:
 
 ```bash
-make daily-full                 # SEC, GLEIF, OpenFIGI, Treasury, ECB
+make daily-full                 # SEC, GLEIF, Treasury, ECB, FRED (needs network)
+make daily-p1                   # hermetic run over every P1 fixture, then the gate
+
+# The lakehouse sinks need the optional extra; PY points at an env that has it:
+uv venv .venv-lake && uv pip install --python .venv-lake/bin/python -e '.[lakehouse,profiling]'
+make daily-parquet PY=.venv-lake/bin/python
+make daily-iceberg PY=.venv-lake/bin/python
+make profile PY=.venv-lake/bin/python         # memray memory profile of the run
 ```
 
 ## Why fixtures in the default run?
@@ -111,15 +119,15 @@ beats a cluster at this data volume and is far easier to make deterministic
 | Layer | Choice | Status |
 |---|---|---|
 | Raw landing | content-addressed bytes + fetch manifest | **live** |
-| Canonical sink | sorted canonical JSONL via one writer | **live** (P0) |
-| Table format | Apache Iceberg, filesystem + SQLite catalog | P1 |
-| File format | Apache Parquet, canonical writer settings | P1 |
+| Canonical sink | sorted canonical JSONL via one writer | **live** (default) |
+| File format | Apache Parquet, fixed row groups, pinned pyarrow | **live** (`--sink parquet`) |
+| Table format | Apache Iceberg, SQLite catalog, round-trip verified | **live** (`--sink iceberg`) |
 | Memory / transport | Apache Arrow, Arrow Flight SQL | P2 |
 | Query engine | Apache DataFusion (embedded) + DuckDB | P2 |
 | Orchestration | Apache Airflow 3.x — optional, shells out to `ob run` | P2 |
 | Dashboards | Apache Superset, Apache ECharts | P3 |
 | Lineage | OpenLineage + Marquez | P2 |
-| Profiling | Bloomberg memray, criterion, flamegraph | P1 |
+| Profiling | Bloomberg memray (criterion, flamegraph: Rust, pending) | **live** (`make profile`) |
 
 The P0 sink is JSONL and not Parquet on purpose: it keeps the core pipeline at
 **zero runtime dependencies**, so the clean-VM gate holds, and it puts the

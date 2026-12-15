@@ -17,6 +17,9 @@ from pathlib import Path
 class Endpoint:
     key: str
     url: str
+    # For series APIs (FRED) the response does not name its series, so the
+    # registry declares it and it travels with the blob into the manifest.
+    series_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,10 @@ class Source:
     terms_url: str | None = None
     root: str | None = None
     requires_credential: bool = False
+    # Politeness and resilience, declared per source (P1). rate_limit_per_sec
+    # of None means unthrottled; the SEC asks for at most 10 requests/second.
+    rate_limit_per_sec: float | None = None
+    max_retries: int = 3
 
     @property
     def source_version(self) -> str:
@@ -58,11 +65,16 @@ def load(registry_dir: Path) -> list[Source]:
                 version=raw["version"],
                 profiles=tuple(raw.get("profiles", ())),
                 endpoints=tuple(
-                    Endpoint(key=e["key"], url=e["url"]) for e in raw.get("endpoints", ())
+                    Endpoint(key=e["key"], url=e["url"], series_id=e.get("series_id"))
+                    for e in raw.get("endpoints", ())
                 ),
                 terms_url=raw.get("terms_url"),
                 root=raw.get("root"),
                 requires_credential=bool(raw.get("requires_credential", False)),
+                rate_limit_per_sec=(
+                    float(raw["rate_limit_per_sec"]) if "rate_limit_per_sec" in raw else None
+                ),
+                max_retries=int(raw.get("max_retries", 3)),
             )
         )
     if not sources:

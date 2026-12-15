@@ -1,18 +1,21 @@
 """Transforms: landing zone -> bronze -> silver -> ontology.
 
-Nothing in this module may open a socket, read the clock, or read the
-environment. Everything it needs arrives as an argument (D1, D4). That
-restriction is what makes `ob rebuild` in 2027 reproduce 2024 byte for byte.
+The parsing itself lives in parsers.py, which is pure. This module only
+orchestrates: it reads manifests, asks the registered parser for each blob, and
+writes canonical tables. It may not open a socket, read the clock or read the
+environment (D1, D4). That restriction is what makes `ob rebuild` in 2027
+reproduce 2024 byte for byte.
 """
 
 from __future__ import annotations
 
-import json
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from . import canonical, fetch
 from .ontology import Ontology
+from .parsers import PARSERS, TransformError, issuer_key
+
+__all__ = ["PARSERS", "TransformError", "as_of", "build", "issuer_key", "source_consumption"]
 
 BRONZE = "bronze"
 SILVER = "silver"
@@ -20,82 +23,47 @@ OBJECTS = "objects"
 LINKS = "links"
 
 
-class TransformError(RuntimeError):
-    pass
+def source_consumption(manifests: list[dict]) -> tuple[list[str], list[str]]:
+    """Split manifest source ids into (consumed, unconsumed) by the transforms.
 
-
-def issuer_key(*, lei: str | None, cik: str | None) -> str:
-    """Rule-based identity resolution.
-
-    Deliberately boring: prefer the LEI, fall back to the CIK, and refuse to
-    guess. A fuzzy name match would resolve more issuers and make the pipeline
-    irreproducible, so ambiguous cases belong in a review queue instead
-    (docs/adr/0004-rule-based-identity-resolution.md).
+    Recorded in the run receipt so a reader can tell which landed sources
+    actually reached the warehouse.
     """
-    if lei:
-        return f"lei:{lei.strip().upper()}"
-    if cik:
-        return f"cik:{str(cik).strip().lstrip('0').zfill(10)}"
-    raise TransformError("cannot key an issuer with neither LEI nor CIK")
+    consumed = sorted({m["source_id"] for m in manifests if m["source_id"] in PARSERS})
+    unconsumed = sorted({m["source_id"] for m in manifests if m["source_id"] not in PARSERS})
+    return consumed, unconsumed
 
 
-def _decimal(value) -> Decimal:
-    if isinstance(value, bool):
-        raise TransformError(f"boolean is not a measure: {value!r}")
-    try:
-        # str() first: Decimal(float) would bake in binary rounding error.
-        return Decimal(str(value))
-    except (InvalidOperation, ValueError) as exc:
-        raise TransformError(f"not a decimal value: {value!r}") from exc
+def _table_name(stem: Path) -> str:
+    return f"{stem.parent.name}_{stem.name}"
 
 
-def extract_companyfacts(payload: bytes, *, provenance_sha256: str) -> list[dict]:
-    """Flatten one SEC `companyfacts` document into bronze fact occurrences.
+def _write(sink: str, stem: Path, rows, sort_keys, *, catalog=None) -> str:
+    """One writer for every table. The sink picks the container, never the bytes' meaning.
 
-    This is the real SEC shape, so the same code path serves the vendored
-    fixture and the live endpoint.
+    The other container's file for the same table is removed, so the warehouse
+    always holds exactly one representation: the last run's. Otherwise a reader
+    could pick up a stale table from an earlier sink.
     """
-    document = json.loads(payload)
-    cik = document.get("cik")
-    entity_name = document.get("entityName")
-    if cik is None or not entity_name:
-        raise TransformError("companyfacts document has no cik/entityName")
+    if sink == "iceberg":
+        from . import iceberg_sink
 
-    key = issuer_key(lei=document.get("lei"), cik=cik)
-    rows: list[dict] = []
-    for taxonomy, concepts in sorted(document.get("facts", {}).items()):
-        for concept, spec in sorted(concepts.items()):
-            for unit, observations in sorted(spec.get("units", {}).items()):
-                for obs in observations:
-                    accession = obs.get("accn")
-                    filed = obs.get("filed")
-                    end = obs.get("end")
-                    if not (accession and filed and end):
-                        # Without an accession and a filed date we cannot say
-                        # when this became knowable, so it cannot be loaded
-                        # bitemporally. Dropping it is the honest option.
-                        continue
-                    rows.append(
-                        {
-                            "issuer_key": key,
-                            "entity_name": entity_name,
-                            "cik": str(cik),
-                            "taxonomy": taxonomy,
-                            "concept": concept,
-                            "unit": unit,
-                            "value": _decimal(obs["val"]),
-                            "valid_from": obs.get("start") or end,
-                            "valid_to": end,
-                            "knowledge_time": filed,
-                            "accession_number": accession,
-                            "form": obs.get("form"),
-                            "fiscal_year": obs.get("fy"),
-                            "fiscal_period": obs.get("fp"),
-                            "periodicity": "duration" if obs.get("start") else "instant",
-                            "provenance_sha256": provenance_sha256,
-                        }
-                    )
-    return rows
+        if catalog is None:
+            raise TransformError("iceberg sink needs an open catalog")
+        return iceberg_sink.write_table(catalog, _table_name(stem), rows, sort_keys)
+    if sink == "parquet":
+        from . import parquet_sink
+
+        target, stale = stem.with_suffix(".parquet"), stem.with_suffix(".jsonl")
+        digest = parquet_sink.write_table(target, rows, sort_keys)
+    elif sink == "jsonl":
+        target, stale = stem.with_suffix(".jsonl"), stem.with_suffix(".parquet")
+        digest = canonical.write_table(target, rows, sort_keys)
+    else:
+        raise TransformError(f"unknown sink {sink!r}")
+    if stale.exists():
+        stale.unlink()
+    return digest
 
 
 def build(
@@ -103,32 +71,55 @@ def build(
     data_root: Path,
     logical_date: str,
     ontology: Ontology,
+    source_ids: set[str] | None = None,
+    sink: str = "jsonl",
 ) -> dict[str, str]:
-    """Run every transform for one logical date. Returns table -> SHA-256."""
+    """Run every transform for one logical date. Returns table -> SHA-256.
+
+    source_ids limits the build to one profile's sources. The warehouse is keyed
+    by date, so without this a fixture-p1 run would leak into the fixture build
+    of the same date and break its golden hashes.
+    """
     manifests = fetch.read_manifests(data_root, logical_date)
+    if source_ids is not None:
+        manifests = [m for m in manifests if m["source_id"] in source_ids]
     if not manifests:
         raise TransformError(
             f"no manifests for {logical_date}; run the fetch step first"
         )
 
-    bronze_facts: list[dict] = []
+    bronze: dict[str, list[dict]] = {}
     for manifest in manifests:
-        if manifest["source_id"] not in {"sec-edgar-companyfacts", "fixture-companyfacts"}:
-            # P1 adds GLEIF, OpenFIGI, FRED, Treasury and ECB transforms. A
-            # manifest with no transform is skipped loudly rather than
-            # silently: the run receipt records what was and was not consumed.
+        parser = PARSERS.get(manifest["source_id"])
+        if parser is None:
+            # Not an error, but not silent either: source_consumption() reports
+            # it and the run receipt records it.
             continue
         for blob in manifest["blobs"]:
             payload = fetch.load_blob(data_root, blob["sha256"])
-            bronze_facts.extend(
-                extract_companyfacts(payload, provenance_sha256=blob["sha256"])
+            rows_by_table = parser(
+                payload,
+                provenance_sha256=blob["sha256"],
+                endpoint_key=blob["endpoint_key"],
+                series_id=blob.get("series_id"),
             )
+            for table, rows in rows_by_table.items():
+                bronze.setdefault(table, []).extend(rows)
 
+    bronze_facts = bronze.get("facts", [])
     warehouse = data_root / "warehouse"
     hashes: dict[str, str] = {}
+    catalog = None
+    if sink == "iceberg":
+        from . import iceberg_sink
 
-    hashes[f"{BRONZE}.companyfacts"] = canonical.write_table(
-        warehouse / BRONZE / "companyfacts.jsonl",
+        catalog = iceberg_sink.open_catalog(data_root)
+
+    def write(stem: Path, rows, sort_keys) -> str:
+        return _write(sink, stem, rows, sort_keys, catalog=catalog)
+
+    hashes[f"{BRONZE}.companyfacts"] = write(
+        warehouse / BRONZE / "companyfacts",
         bronze_facts,
         ["issuer_key", "taxonomy", "concept", "unit", "valid_from", "valid_to",
          "knowledge_time", "accession_number"],
@@ -144,8 +135,8 @@ def build(
         }
         for row in bronze_facts
     ]
-    hashes[f"{SILVER}.financial_fact"] = canonical.write_table(
-        warehouse / SILVER / "financial_fact.jsonl",
+    hashes[f"{SILVER}.financial_fact"] = write(
+        warehouse / SILVER / "financial_fact",
         _dedupe(silver_facts, spec.primary_key),
         list(spec.sort_key),
     )
@@ -160,11 +151,12 @@ def build(
                 "jurisdiction": None,
             }
             for row in bronze_facts
-        ],
+        ]
+        + bronze.get("issuers", []),
         ("issuer_key",),
     )
-    hashes[f"{OBJECTS}.issuer"] = canonical.write_table(
-        warehouse / OBJECTS / "issuer.jsonl", issuers, ["issuer_key"]
+    hashes[f"{OBJECTS}.issuer"] = write(
+        warehouse / OBJECTS / "issuer", issuers, ["issuer_key"]
     )
 
     filings = _dedupe(
@@ -181,12 +173,12 @@ def build(
         ],
         ("accession_number",),
     )
-    hashes[f"{OBJECTS}.filing"] = canonical.write_table(
-        warehouse / OBJECTS / "filing.jsonl", filings, ["accession_number"]
+    hashes[f"{OBJECTS}.filing"] = write(
+        warehouse / OBJECTS / "filing", filings, ["accession_number"]
     )
 
-    hashes[f"{LINKS}.filedBy"] = canonical.write_table(
-        warehouse / LINKS / "filed_by.jsonl",
+    hashes[f"{LINKS}.filedBy"] = write(
+        warehouse / LINKS / "filed_by",
         _dedupe(
             [
                 {"accession_number": f["accession_number"], "issuer_key": f["issuer_key"]}
@@ -197,8 +189,8 @@ def build(
         ["accession_number", "issuer_key"],
     )
 
-    hashes[f"{LINKS}.reportsFact"] = canonical.write_table(
-        warehouse / LINKS / "reports_fact.jsonl",
+    hashes[f"{LINKS}.reportsFact"] = write(
+        warehouse / LINKS / "reports_fact",
         _dedupe(
             [
                 {
@@ -215,6 +207,28 @@ def build(
         ["accession_number", "issuer_key", "concept", "unit", "valid_to"],
     )
 
+    # Public series tables exist only when a source produced series, so a run
+    # without them has exactly the same table set as before P1.
+    observations = bronze.get("observations", [])
+    if observations:
+        obs_spec = ontology.objects["SeriesObservation"]
+        hashes[f"{OBJECTS}.series_observation"] = write(
+        warehouse / OBJECTS / "series_observation",
+            _dedupe(observations, obs_spec.primary_key),
+            list(obs_spec.sort_key),
+        )
+        hashes[f"{OBJECTS}.economic_series"] = write(
+        warehouse / OBJECTS / "economic_series",
+            _dedupe(bronze.get("series", []), ("series_id",)),
+            ["series_id"],
+        )
+
+    if catalog is not None:
+        from . import iceberg_sink
+
+        # Tables from an earlier run that this run did not write are removed, so
+        # the lakehouse holds exactly this warehouse's tables.
+        iceberg_sink.prune(catalog, {key.replace(".", "_") for key in hashes})
     return hashes
 
 

@@ -1,0 +1,11 @@
+id = "fixture-treasury-fiscaldata"
+name = "Vendored Treasury avg-interest-rates capture"
+publisher = "openib (captured live FiscalData response, frozen)"
+transport = "file"
+version = "2026-12-16"
+profiles = ["fixture-p1"]
+root = "tests/fixtures/treasury"
+
+[[endpoints]]
+key = "avg-interest-rates"
+url = "avg-interest-rates.json"

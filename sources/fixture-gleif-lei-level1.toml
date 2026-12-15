@@ -1,0 +1,11 @@
+id = "fixture-gleif-lei-level1"
+name = "Vendored GLEIF LEI level-1 capture"
+publisher = "openib (captured live GLEIF records, frozen)"
+transport = "file"
+version = "2026-12-16"
+profiles = ["fixture-p1"]
+root = "tests/fixtures/gleif"
+
+[[endpoints]]
+key = "lei-records"
+url = "lei-records.json"

@@ -13,10 +13,11 @@ import os
 import shutil
 import subprocess
 import sys
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
-from . import canonical, fetch, ontology as ontology_mod, sources, warehouse
+from . import canonical, fetch, parquet_sink, sources, warehouse
+from . import ontology as ontology_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_ROOT = REPO_ROOT / "data"
@@ -48,7 +49,7 @@ def _logical_date(raw: str | None) -> str:
         try:
             return date.fromisoformat(raw).isoformat()
         except ValueError:
-            raise SystemExit(f"--date must be YYYY-MM-DD, got {raw!r}")
+            raise SystemExit(f"--date must be YYYY-MM-DD, got {raw!r}") from None
     # The logical date is injected, never read from the clock inside a
     # transform. Defaulting it here, at the edge, is the one place a wall-clock
     # read is allowed (D4).
@@ -59,13 +60,31 @@ def _receipt_path(data_root: Path, logical_date: str) -> Path:
     return data_root / "runs" / f"{logical_date}.json"
 
 
+def _profile_source_ids(profile: str) -> set[str]:
+    return {s.id for s in sources.for_profile(SOURCES_DIR, profile)}
+
+
+def _receipt_sink(data_root: Path, logical_date: str) -> str:
+    path = _receipt_path(data_root, logical_date)
+    if not path.exists():
+        return "jsonl"
+    return json.loads(path.read_text(encoding="utf-8")).get("sink", "jsonl")
+
+
+def _receipt_profile(data_root: Path, logical_date: str) -> str | None:
+    path = _receipt_path(data_root, logical_date)
+    if not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8")).get("profile")
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     data_root = Path(args.data_root)
     logical_date = _logical_date(args.date)
     onto = ontology_mod.load(ONTOLOGY_PATH)
     selected = sources.for_profile(SOURCES_DIR, args.profile)
 
-    fetched_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    fetched_at = datetime.now(UTC).replace(microsecond=0).isoformat()
     manifest_hashes: dict[str, list[str]] = {}
     skipped: list[str] = []
     for source in selected:
@@ -82,12 +101,21 @@ def cmd_run(args: argparse.Namespace) -> int:
             logical_date=logical_date,
             fetched_at=fetched_at,
             offline=args.offline,
+            refetch=args.refetch,
         )
         manifest_hashes[source.id] = sorted(b.sha256 for b in blobs)
         print(f"fetched {source.id}: {len(blobs)} blob(s)")
 
+    scope = _profile_source_ids(args.profile)
     table_hashes = warehouse.build(
-        data_root=data_root, logical_date=logical_date, ontology=onto
+        data_root=data_root,
+        logical_date=logical_date,
+        ontology=onto,
+        source_ids=scope,
+        sink=args.sink,
+    )
+    consumed, unconsumed = warehouse.source_consumption(
+        [m for m in fetch.read_manifests(data_root, logical_date) if m["source_id"] in scope]
     )
 
     receipt = {
@@ -99,6 +127,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         "source_versions": {s.id: s.source_version for s in selected},
         "manifest_sha256": manifest_hashes,
         "skipped_sources": sorted(skipped),
+        "sink": args.sink,
+        # Container writer versions are pinned in the receipt (D3).
+        "pyarrow_version": parquet_sink.pyarrow_version() if args.sink != "jsonl" else None,
+        "consumed_sources": consumed,
+        "unconsumed_sources": unconsumed,
         "table_sha256": table_hashes,
         "run_sha256": canonical.sha256_bytes(
             canonical.dumps(dict(sorted(table_hashes.items()))).encode("utf-8")
@@ -132,8 +165,15 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
         print("nothing to rebuild: no manifests found", file=sys.stderr)
         return 1
     for logical_date in dates:
+        # Rebuild the profile the date was last run under, as its receipt says.
+        profile = _receipt_profile(data_root, logical_date)
+        scope = _profile_source_ids(profile) if profile else None
         hashes = warehouse.build(
-            data_root=data_root, logical_date=logical_date, ontology=onto
+            data_root=data_root,
+            logical_date=logical_date,
+            ontology=onto,
+            source_ids=scope,
+            sink=_receipt_sink(data_root, logical_date),
         )
         run_sha = canonical.sha256_bytes(
             canonical.dumps(dict(sorted(hashes.items()))).encode("utf-8")
@@ -153,10 +193,17 @@ def cmd_verify(args: argparse.Namespace) -> int:
     logical_date = _logical_date(args.date)
     onto = ontology_mod.load(ONTOLOGY_PATH)
     actual = warehouse.build(
-        data_root=data_root, logical_date=logical_date, ontology=onto
+        data_root=data_root,
+        logical_date=logical_date,
+        ontology=onto,
+        source_ids=_profile_source_ids(args.profile),
+        sink=args.sink,
     )
 
-    golden_file = GOLDEN_DIR / f"{args.profile}-{logical_date}.json"
+    # Each sink has its own golden file: the same rows in another container
+    # are a different byte stream, and each is pinned on its own.
+    tag = "" if args.sink == "jsonl" else f"{args.sink}-"
+    golden_file = GOLDEN_DIR / f"{args.profile}-{tag}{logical_date}.json"
     if args.update:
         golden_file.parent.mkdir(parents=True, exist_ok=True)
         golden_file.write_text(
@@ -199,9 +246,7 @@ def cmd_query(args: argparse.Namespace) -> int:
     engine and Flight SQL serving layer are P2.
     """
     data_root = Path(args.data_root)
-    facts = canonical.read_table(
-        data_root / "warehouse" / "silver" / "financial_fact.jsonl"
-    )
+    facts = _read_silver_facts(data_root)
     if not facts:
         print("warehouse is empty; run `ob run` first", file=sys.stderr)
         return 1
@@ -219,6 +264,29 @@ def cmd_query(args: argparse.Namespace) -> int:
         )
     print(f"\n{len(rows)} fact(s) as of {args.as_of or 'today'}")
     return 0
+
+
+def _latest_sink(data_root: Path) -> str:
+    """The container the most recent run wrote; the warehouse is that run's output."""
+    runs = list((data_root / "runs").glob("*.json"))
+    if not runs:
+        return "jsonl"
+    latest = max(runs, key=lambda p: p.stat().st_mtime)
+    return json.loads(latest.read_text(encoding="utf-8")).get("sink", "jsonl")
+
+
+def _read_silver_facts(data_root: Path) -> list[dict]:
+    sink = _latest_sink(data_root)
+    if sink == "iceberg":
+        from . import iceberg_sink
+
+        catalog = iceberg_sink.open_catalog(data_root)
+        table = catalog.load_table(f"{iceberg_sink.NAMESPACE}.silver_financial_fact")
+        return table.scan().to_arrow().to_pylist()
+    silver = data_root / "warehouse" / "silver" / "financial_fact"
+    if sink == "parquet":
+        return parquet_sink.read_table(silver.with_suffix(".parquet"))
+    return canonical.read_table(silver.with_suffix(".jsonl"))
 
 
 def cmd_ontology(args: argparse.Namespace) -> int:
@@ -274,6 +342,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="include sources that need an entitlement the operator must already hold",
     )
+    run.add_argument(
+        "--sink",
+        choices=("jsonl", "parquet", "iceberg"),
+        default="jsonl",
+        help="table container; parquet and iceberg need the lakehouse extra",
+    )
+    run.add_argument(
+        "--refetch",
+        action="store_true",
+        help="ignore a complete earlier manifest for this date and fetch again",
+    )
     run.set_defaults(func=cmd_run)
 
     rebuild = sub.add_parser("rebuild", help="re-run transforms from the landing zone")
@@ -284,6 +363,7 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--date")
     verify.add_argument("--profile", default="fixture")
     verify.add_argument("--update", action="store_true", help="rewrite the golden file")
+    verify.add_argument("--sink", choices=("jsonl", "parquet", "iceberg"), default="jsonl")
     verify.set_defaults(func=cmd_verify)
 
     query = sub.add_parser("query", help="point-in-time read of the ontology")

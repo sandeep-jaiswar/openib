@@ -1,4 +1,4 @@
-version = "1.0.0-p0"
+version = "1.1.0-p1"
 
 # Ontology v1, as declared in the build plan. P0 lands the declaration and the
 # subset of object types the SEC companyfacts transform populates; the
@@ -244,6 +244,36 @@ type = "string"
 
 [[object.Note.property]]
 name = "body"
+type = "string"
+
+# One published value of one economic series, as knowable on a date. P1: the
+# Treasury, ECB and FRED transforms write these. knowledge_time is the source
+# document's own publication time, never the wall clock (D2, D4).
+[object.SeriesObservation]
+primary_key = ["series_id", "valid_from", "valid_to", "knowledge_time"]
+bitemporal = true
+
+[[object.SeriesObservation.property]]
+name = "series_id"
+type = "string"
+required = true
+
+[[object.SeriesObservation.property]]
+name = "value"
+type = "decimal"
+required = true
+
+[[object.SeriesObservation.property]]
+name = "unit"
+type = "string"
+
+[[object.SeriesObservation.property]]
+name = "periodicity"
+type = "string"
+periodicity = "daily"
+
+[[object.SeriesObservation.property]]
+name = "provenance_sha256"
 type = "string"
 
 # ----------------------------------------------------------------- links ----

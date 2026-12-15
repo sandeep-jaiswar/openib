@@ -14,3 +14,4 @@ requires_credential = true
 [[endpoints]]
 key = "dgs10"
 url = "https://api.stlouisfed.org/fred/series/observations?series_id=DGS10&file_type=json"
+series_id = "DGS10"

@@ -1,0 +1,12 @@
+id = "fixture-fred"
+name = "Vendored FRED observations (hand-written)"
+publisher = "openib (synthetic, documented FRED shape)"
+transport = "file"
+version = "2026-12-16"
+profiles = ["fixture-p1"]
+root = "tests/fixtures/fred"
+
+[[endpoints]]
+key = "dgs10"
+url = "dgs10.json"
+series_id = "DGS10"
