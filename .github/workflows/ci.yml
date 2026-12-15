@@ -82,6 +82,14 @@ jobs:
       - name: Lakehouse unit tests
         run: python -m unittest discover -s tests -q
 
+  rust:
+    name: rust crates
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # rustup reads rust-toolchain.toml, so this installs the pinned 1.83 with rustfmt and clippy.
+      - run: make crates
+
   lint:
     name: lint
     runs-on: ubuntu-24.04

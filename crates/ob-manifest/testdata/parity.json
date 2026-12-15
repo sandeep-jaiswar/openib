@@ -1,0 +1,109 @@
+{
+  "files": [
+    {
+      "path": "tests/fixtures/gleif/lei-records.json",
+      "sha256": "d3f1197ba3082a5488c146064f4218f28f5eb5b7a95f772e3800356212a80f6c"
+    },
+    {
+      "path": "tests/fixtures/ecb/eur-usd-daily.json",
+      "sha256": "3e0c3962dd5f307f8d8608fa92189574592e11cc4ec42557159a7e0242a480d6"
+    },
+    {
+      "path": "tests/fixtures/sec-companyfacts/CIK0000320193.json",
+      "sha256": "bed542bbd0c12d1ec73a40f481a36f52a8a268776ce3eb0394cc68ed5cbd9762"
+    }
+  ],
+  "vectors": [
+    {
+      "dumps": "{}",
+      "input": {},
+      "name": "empty_object",
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "dumps": "[]",
+      "input": [],
+      "name": "empty_array",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "dumps": "{\"a\":[null,true,false],\"m\":{\"a\":1,\"b\":2},\"z\":1}",
+      "input": {
+        "a": [
+          null,
+          true,
+          false
+        ],
+        "m": {
+          "a": 1,
+          "b": 2
+        },
+        "z": 1
+      },
+      "name": "nested_sorted_keys",
+      "sha256": "98c276126cee4e4195fd65f8dcb26a8a81f34ff901c3ad0f3047876f1783d615"
+    },
+    {
+      "dumps": "\"quote \\\" backslash \\\\ newline \\n tab \\t cr \\r\"",
+      "input": "quote \" backslash \\ newline \n tab \t cr \r",
+      "name": "ascii_escapes",
+      "sha256": "51ced66b0dbf686a189616c6f1c269e50d50c4d9070a511e5ad0c77f95bab88c"
+    },
+    {
+      "dumps": "\"\\u0001\\u001f\\u007f\"",
+      "input": "\u0001\u001f\u007f",
+      "name": "control_and_del",
+      "sha256": "5dcc9003f33826ed58e82b1b4879d1a815612773c7be4a874a1ea2caa0d09dd6"
+    },
+    {
+      "dumps": "\"caf\\u00e9 \\u2014 na\\u00efve\"",
+      "input": "caf\u00e9 \u2014 na\u00efve",
+      "name": "non_ascii_bmp",
+      "sha256": "9592126d357124dda01b4d3d13786baa18fafc8d1714c99dd99458312774933f"
+    },
+    {
+      "dumps": "\"launch \\ud83d\\ude80 ok\"",
+      "input": "launch \ud83d\ude80 ok",
+      "name": "non_bmp_emoji",
+      "sha256": "216b80ebb6215f2a740e1220b0f49aee9f812d8de87d198ea65ed5287e57decd"
+    },
+    {
+      "dumps": "{\"a\":3,\"z\":2,\"\\u00e9\":1,\"\\ud83d\\ude00\":4}",
+      "input": {
+        "a": 3,
+        "z": 2,
+        "\u00e9": 1,
+        "\ud83d\ude00": 4
+      },
+      "name": "unicode_key_order",
+      "sha256": "2f9069edd6059bd491db1af963848419baad2852e8128694d4a944f58fdabab1"
+    },
+    {
+      "dumps": "{\"unit\":\"USD\",\"value\":\"1234.500000000000000000\"}",
+      "input": {
+        "unit": "USD",
+        "value": "1234.500000000000000000"
+      },
+      "name": "decimal_as_string",
+      "sha256": "ae5783cd862189c5e83ee7e4d91d6ceae5bb9f4890e7d252f1eaf75c08e9b224"
+    },
+    {
+      "dumps": "9007199254740993",
+      "input": 9007199254740993,
+      "name": "big_int",
+      "sha256": "a1c367c29158357e62a3ff5d3e800fb7698a22396439dbc0a9d4929322afd35d"
+    },
+    {
+      "dumps": "-42",
+      "input": -42,
+      "name": "negative_int",
+      "sha256": "fec80006df0542549b4cbaafb8987eee00bb49bca396eefe9ac8be5b5928e8f6"
+    },
+    {
+      "dumps": "\"https://api.example.test/v1/facts\"",
+      "input": "https://api.example.test/v1/facts",
+      "name": "slash_not_escaped",
+      "sha256": "ebebc6e72d530da466cd9207109c5c4bc8e89e53d2737605a3b7a60f0ccd275b"
+    }
+  ]
+}
