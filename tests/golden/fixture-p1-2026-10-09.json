@@ -1,0 +1,10 @@
+{
+  "bronze.companyfacts": "cc35835e71d442c6d4c3995ff990d18e24fbc76ca0179e1b4fbfe7e739ebd588",
+  "links.filedBy": "b3a6da024c3612765ac67dee60698f191484df86cf76735f8c7a60bee9b12fb3",
+  "links.reportsFact": "b4fa8a7d49cc8221203708d342e2d78b4e0e31d5113a92526ade7139c7a26845",
+  "objects.economic_series": "9774fd009bb80c96dd65ea3e06df70274d75db357b43e8e528562091774b4d35",
+  "objects.filing": "77bf3e0a962dbf016b809d7430fcee1281f72b2628ad48a77482518354312633",
+  "objects.issuer": "b399a1172eb90a53353093a1403b90ddda390df80ea79e8a50b3c21968be1667",
+  "objects.series_observation": "915a285b89e0fc19c75f50d5fa68e8c6d01089dcbe42036b8c8632012b85052e",
+  "silver.financial_fact": "35bbd7b7adf5df424403e7b4430d7ebef11ca382cfcfdb7a5ebb562680dfa8a4"
+}
