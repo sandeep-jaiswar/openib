@@ -16,7 +16,7 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from . import canonical, codegen, fetch, parquet_sink, sources, warehouse
+from . import canonical, codegen, fetch, parquet_sink, reader, sources, warehouse
 from . import ontology as ontology_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -246,7 +246,7 @@ def cmd_query(args: argparse.Namespace) -> int:
     engine and Flight SQL serving layer are P2.
     """
     data_root = Path(args.data_root)
-    facts = _read_silver_facts(data_root)
+    facts = reader.load(data_root, "silver", "financial_fact")
     if not facts:
         print("warehouse is empty; run `ob run` first", file=sys.stderr)
         return 1
@@ -266,27 +266,20 @@ def cmd_query(args: argparse.Namespace) -> int:
     return 0
 
 
-def _latest_sink(data_root: Path) -> str:
-    """The container the most recent run wrote; the warehouse is that run's output."""
-    runs = list((data_root / "runs").glob("*.json"))
-    if not runs:
-        return "jsonl"
-    latest = max(runs, key=lambda p: p.stat().st_mtime)
-    return json.loads(latest.read_text(encoding="utf-8")).get("sink", "jsonl")
+def cmd_serve(args: argparse.Namespace) -> int:
+    from . import serve
 
-
-def _read_silver_facts(data_root: Path) -> list[dict]:
-    sink = _latest_sink(data_root)
-    if sink == "iceberg":
-        from . import iceberg_sink
-
-        catalog = iceberg_sink.open_catalog(data_root)
-        table = catalog.load_table(f"{iceberg_sink.NAMESPACE}.silver_financial_fact")
-        return table.scan().to_arrow().to_pylist()
-    silver = data_root / "warehouse" / "silver" / "financial_fact"
-    if sink == "parquet":
-        return parquet_sink.read_table(silver.with_suffix(".parquet"))
-    return canonical.read_table(silver.with_suffix(".jsonl"))
+    onto = ontology_mod.load(ONTOLOGY_PATH)
+    server = serve.make_server(Path(args.data_root), onto, args.host, args.port)
+    host, port = server.server_address[:2]
+    print(f"serving the warehouse at http://{host}:{port}  (Ctrl-C to stop)")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
 
 
 def cmd_ontology(args: argparse.Namespace) -> int:
@@ -394,6 +387,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--check", action="store_true", help="fail if generated files are stale"
     )
     codegen_cmd.set_defaults(func=cmd_codegen)
+    serve_cmd = sub.add_parser("serve", help="read-only JSON API over the warehouse")
+    serve_cmd.add_argument("--host", default="127.0.0.1")
+    serve_cmd.add_argument("--port", type=int, default=8080)
+    serve_cmd.set_defaults(func=cmd_serve)
     sub.add_parser("ontology", help="describe the ontology").set_defaults(
         func=cmd_ontology
     )

@@ -270,3 +270,22 @@ def as_of(
             f, ["issuer_key", "concept", "unit", "valid_from", "valid_to"]
         ),
     )
+
+
+def as_of_series(observations: list[dict], *, knowledge_date: str) -> list[dict]:
+    """"As we knew it on date X" for series observations.
+
+    The latest observation per (series, date) whose knowledge_time is on or
+    before X. Observations have no accession number, so ties on knowledge_time
+    break on the canonical text of the row, which is still a total order.
+    """
+    latest: dict[tuple, dict] = {}
+    for obs in sorted(
+        (o for o in observations if o["knowledge_time"] <= knowledge_date),
+        key=lambda o: (o["knowledge_time"], canonical.dumps(o)),
+    ):
+        latest[(obs["series_id"], obs["valid_from"], obs["valid_to"])] = obs
+    return sorted(
+        latest.values(),
+        key=lambda o: canonical.sort_key(o, ["series_id", "valid_from", "valid_to"]),
+    )
